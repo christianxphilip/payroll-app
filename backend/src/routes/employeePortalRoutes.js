@@ -513,7 +513,7 @@ router.get('/approver-status', async (req, res, next) => {
   }
 });
 
-// POST /api/employee-portal/attendance/request-approval - Submit invalid punch for approval
+// POST /api/employee-portal/attendance/request-approval - Request a correction to an existing punch
 router.post('/attendance/request-approval', async (req, res, next) => {
   try {
     const { employee } = await resolveEmployee(req);
@@ -541,6 +541,10 @@ router.post('/attendance/request-approval', async (req, res, next) => {
       requestType: { $nin: ['OVERTIME', 'MISSING_LOG'] }
     });
 
+    if (approval && ['For L1 Approval', 'For L2 Approval'].includes(approval.status)) {
+      throw new AppError('A correction for this time log is already awaiting approval', 409);
+    }
+
     if (!approval) {
       approval = new AttendanceApproval({
         odooAttendanceId: Number(odooAttendanceId),
@@ -557,6 +561,12 @@ router.post('/attendance/request-approval', async (req, res, next) => {
     approval.reason = reason || 'Attendance correction requested';
     approval.status = 'For L1 Approval';
     approval.rejectionReason = '';
+    approval.rejectedAt = undefined;
+    approval.rejectedBy = undefined;
+    approval.l1ApprovedAt = undefined;
+    approval.l1ApprovedBy = undefined;
+    approval.l2ApprovedAt = undefined;
+    approval.l2ApprovedBy = undefined;
 
     approval.history.push({
       action: 'SUBMITTED',

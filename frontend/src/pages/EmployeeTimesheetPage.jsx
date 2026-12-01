@@ -548,7 +548,8 @@ const EmployeeTimesheetPage = () => {
                         const missingRequest = !record && missingLogRequests.find(request => request.date === key);
                         const dayLocked = requestLock.lockedThrough && key <= requestLock.lockedThrough;
                         const canAdd = !record && !dayLocked && (!missingRequest || missingRequest.status === 'Invalid');
-                        const canCorrect = record?.status === 'Invalid' && !record.requestLocked;
+                        const canRequestCorrection = record?.status === 'Valid' || record?.status === 'Invalid';
+                        const canCorrect = canRequestCorrection && !record.requestLocked;
                         const openPunch = field => {
                           if (canAdd) openMissingLogModal(key, field, missingRequest);
                           else if (canCorrect) openRequestModal(record, field);
@@ -600,10 +601,10 @@ const EmployeeTimesheetPage = () => {
                               {!record && dayLocked && (!missingRequest || missingRequest.status === 'Invalid') && (
                                 <span className="text-slate-600">Requests closed</span>
                               )}
-                              {record?.status === 'Invalid' && (
+                              {canRequestCorrection && (
                                 record.requestLocked ? <span className="text-slate-600">Requests closed</span> : (
-                                  <button type="button" onClick={() => openRequestModal(record)} className="font-semibold text-indigo-700 hover:underline">
-                                    Request correction
+                                  <button type="button" onClick={() => openRequestModal(record, 'in')} className="mr-3 font-semibold text-indigo-700 hover:underline">
+                                    {record.status === 'Valid' ? 'Edit time log' : 'Request correction'}
                                   </button>
                                 )
                               )}
