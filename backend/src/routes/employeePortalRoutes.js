@@ -26,6 +26,48 @@ const attendanceDate = (value) => {
 
 const dateString = (date) => date.toISOString().slice(0, 10);
 
+const getAllowedAttendanceCutoffs = () => {
+  const manilaToday = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).format(new Date());
+  const today = new Date(`${manilaToday}T00:00:00Z`);
+  const formatDate = date => date.toISOString().slice(0, 10);
+  const cutoffFor = date => {
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth();
+    const day = date.getUTCDate();
+    return day <= 15
+      ? { startDate: formatDate(new Date(Date.UTC(year, month, 1))), endDate: formatDate(new Date(Date.UTC(year, month, 15))) }
+      : { startDate: formatDate(new Date(Date.UTC(year, month, 16))), endDate: formatDate(new Date(Date.UTC(year, month + 1, 0))) };
+  };
+  const currentCutoff = cutoffFor(today);
+  const allowedCutoffs = [currentCutoff];
+  for (let index = 0; index < 2; index += 1) {
+    const priorReference = new Date(`${allowedCutoffs[allowedCutoffs.length - 1].startDate}T00:00:00Z`);
+    priorReference.setUTCDate(priorReference.getUTCDate() - 1);
+    allowedCutoffs.push(cutoffFor(priorReference));
+  }
+  return allowedCutoffs;
+};
+
+const odooPunchDateTime = (value) => new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
+
+// Odoo includes punches through 5 AM Manila in the previous operating day.
+const operatingDate = (value) => value
+  ? dateString(new Date(odooPunchDateTime(value).getTime() + 3 * 60 * 60 * 1000 - 1))
+  : '';
+
+const saveAttendanceApproval = async (approval) => {
+  try {
+    await approval.save();
+  } catch (error) {
+    if (error.name === 'VersionError' || error.code === 11000) {
+      throw new AppError('This request was updated. Refresh the timesheet or approvals list and try again.', 409);
+    }
+    throw error;
+  }
+};
+
 const automaticLockState = ({
   firstCutoffGraceDays,
   firstCutoffLockTime,
@@ -179,26 +221,7 @@ router.get('/attendance', async (req, res, next) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate) || startDate > endDate) {
       throw new AppError('A valid start and end date are required', 400);
     }
-    const manilaToday = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit'
-    }).format(new Date());
-    const today = new Date(`${manilaToday}T00:00:00Z`);
-    const formatDate = date => date.toISOString().slice(0, 10);
-    const cutoffFor = date => {
-      const year = date.getUTCFullYear();
-      const month = date.getUTCMonth();
-      const day = date.getUTCDate();
-      return day <= 15
-        ? { startDate: formatDate(new Date(Date.UTC(year, month, 1))), endDate: formatDate(new Date(Date.UTC(year, month, 15))) }
-        : { startDate: formatDate(new Date(Date.UTC(year, month, 16))), endDate: formatDate(new Date(Date.UTC(year, month + 1, 0))) };
-    };
-    const currentCutoff = cutoffFor(today);
-    const allowedCutoffs = [currentCutoff];
-    for (let index = 0; index < 2; index += 1) {
-      const priorReference = new Date(`${allowedCutoffs[allowedCutoffs.length - 1].startDate}T00:00:00Z`);
-      priorReference.setUTCDate(priorReference.getUTCDate() - 1);
-      allowedCutoffs.push(cutoffFor(priorReference));
-    }
+    const allowedCutoffs = getAllowedAttendanceCutoffs();
     const isAllowedCutoff = allowedCutoffs.some(cutoff =>
       cutoff.startDate === startDate && cutoff.endDate === endDate
     );
@@ -228,9 +251,11 @@ router.get('/attendance', async (req, res, next) => {
       employeeId: employee._id,
       odooAttendanceId: { $in: odooIds }
     });
-    const approvalMap = new Map();
+    const correctionMap = new Map();
+    const overtimeMap = new Map();
     approvals.forEach(app => {
-      approvalMap.set(app.odooAttendanceId, app);
+      const map = app.requestType === 'OVERTIME' ? overtimeMap : correctionMap;
+      map.set(app.odooAttendanceId, app);
     });
 
     // Check count of pending approvals the logged-in user can review
@@ -254,7 +279,9 @@ router.get('/attendance', async (req, res, next) => {
 
     // Map each attendance record to guaranteed status: 'Valid' | 'Invalid' | 'For L1 Approval' | 'For L2 Approval'
     const enrichedAttendance = attendance.map(record => {
-      const approval = approvalMap.get(record.id);
+      const approval = correctionMap.get(record.id);
+      const workDate = operatingDate(record.checkIn);
+      const overtimeRequest = overtimeMap.get(record.id);
       let status = 'Valid';
       if (approval) {
         status = approval.status;
@@ -265,6 +292,9 @@ router.get('/attendance', async (req, res, next) => {
       return {
         ...record,
         status,
+        workDate,
+        overtimeRequest: overtimeRequest || null,
+        overtimeRequestLocked: Boolean(requestLock.lockedThrough && workDate <= requestLock.lockedThrough),
         requestLocked: Boolean(
           requestLock.lockedThrough &&
           attendanceDate(record.checkIn) &&
@@ -483,7 +513,8 @@ router.post('/attendance/request-approval', async (req, res, next) => {
 
     let approval = await AttendanceApproval.findOne({
       employeeId: employee._id,
-      odooAttendanceId: Number(odooAttendanceId)
+      odooAttendanceId: Number(odooAttendanceId),
+      requestType: { $ne: 'OVERTIME' }
     });
 
     if (!approval) {
@@ -512,13 +543,101 @@ router.post('/attendance/request-approval', async (req, res, next) => {
       notes: reason || 'Submitted for L1 Approval'
     });
 
-    await approval.save();
+    await saveAttendanceApproval(approval);
 
     res.json({
       success: true,
       data: approval,
       message: 'Attendance submitted for L1 approval'
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /api/employee-portal/attendance/overtime - File overtime on a completed punch
+router.post('/attendance/overtime', async (req, res, next) => {
+  try {
+    const { employee } = await resolveEmployee(req);
+    const { odooAttendanceId, date, overtimeHours, reason } = req.body;
+    const hours = Math.round(overtimeHours * 100) / 100;
+    if (!Number.isSafeInteger(odooAttendanceId) || odooAttendanceId <= 0) {
+      throw new AppError('A valid attendance record is required', 400);
+    }
+    if (typeof date !== 'string' || !getAllowedAttendanceCutoffs().some(cutoff =>
+      /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= cutoff.startDate && date <= cutoff.endDate
+    )) {
+      throw new AppError('Choose a date within an available payroll cutoff', 400);
+    }
+    if (typeof overtimeHours !== 'number' || !Number.isFinite(hours) || hours < 0.01 || hours !== overtimeHours) {
+      throw new AppError('Enter positive overtime hours with up to two decimal places', 400);
+    }
+    if (typeof reason !== 'string' || !reason.trim()) {
+      throw new AppError('A reason for overtime is required', 400);
+    }
+
+    const { lockedThrough } = await getAttendanceRequestLock();
+    if (lockedThrough && date <= lockedThrough) {
+      throw new AppError(`Overtime requests are already closed through ${lockedThrough}`, 403);
+    }
+    if (!employee.odooEmployeeId) {
+      throw new AppError('Open your attendance before filing overtime', 400);
+    }
+
+    const attendance = await getEmployeeAttendance({
+      odooEmployeeId: employee.odooEmployeeId,
+      startDate: date,
+      endDate: date
+    });
+    const punch = attendance.find(record => record.id === odooAttendanceId);
+    if (!punch?.checkOut || operatingDate(punch.checkIn) !== date) {
+      throw new AppError('A completed attendance record for that date is required', 400);
+    }
+    const correction = await AttendanceApproval.findOne({
+      employeeId: employee._id,
+      odooAttendanceId,
+      requestType: { $ne: 'OVERTIME' }
+    });
+    if (correction ? correction.status !== 'Valid' : punch.isInvalid) {
+      throw new AppError('Resolve the time-log correction before filing overtime', 400);
+    }
+    if (hours > Math.round(punch.workedHours * 100) / 100) {
+      throw new AppError('Overtime hours cannot exceed the logged hours', 400);
+    }
+
+    const key = { employeeId: employee._id, odooAttendanceId, requestType: 'OVERTIME' };
+    const existing = await AttendanceApproval.findOne(key);
+    if (existing && existing.status !== 'Invalid') {
+      throw new AppError('An overtime request already exists for this time log', 409);
+    }
+
+    const approval = existing || new AttendanceApproval(key);
+    approval.set({
+      employeeName: employee.employeeName,
+      date,
+      checkIn: odooPunchDateTime(punch.checkIn),
+      checkOut: odooPunchDateTime(punch.checkOut),
+      overtimeHours: hours,
+      reason: reason.trim(),
+      status: 'For L1 Approval',
+      rejectionReason: '',
+      rejectedAt: undefined,
+      rejectedBy: undefined,
+      l1ApprovedAt: undefined,
+      l1ApprovedBy: undefined,
+      l2ApprovedAt: undefined,
+      l2ApprovedBy: undefined
+    });
+    approval.history.push({
+      action: 'SUBMITTED',
+      byRole: req.user.role || 'employee',
+      byId: employee._id,
+      byName: employee.employeeName,
+      notes: reason.trim()
+    });
+
+    await saveAttendanceApproval(approval);
+    res.status(201).json({ success: true, data: approval, message: 'Overtime submitted for L1 approval' });
   } catch (error) {
     next(error);
   }
@@ -568,7 +687,7 @@ router.get('/attendance/pending-approvals', async (req, res, next) => {
 // POST /api/employee-portal/attendance/action - Approve or Reject an attendance request
 router.post('/attendance/action', async (req, res, next) => {
   try {
-    const { approvalId, action, notes } = req.body;
+    const { approvalId, action, notes, expectedStatus } = req.body;
     if (!['APPROVE', 'REJECT'].includes(action)) {
       throw new AppError('Action must be APPROVE or REJECT', 400);
     }
@@ -576,6 +695,10 @@ router.post('/attendance/action', async (req, res, next) => {
     const approval = await AttendanceApproval.findById(approvalId);
     if (!approval) throw new AppError('Approval record not found', 404);
 
+    if (!['For L1 Approval', 'For L2 Approval'].includes(approval.status) ||
+        (expectedStatus && approval.status !== expectedStatus)) {
+      throw new AppError('This request has changed. Refresh the approvals list and try again.', 409);
+    }
     const targetEmployee = await Employee.findById(approval.employeeId);
     if (!targetEmployee) throw new AppError('Target employee not found', 404);
 
@@ -652,10 +775,10 @@ router.post('/attendance/action', async (req, res, next) => {
       });
     }
 
-    await approval.save();
+    await saveAttendanceApproval(approval);
 
     // --- Sync corrected times back to Odoo when the record is finally approved ---
-    if (approval.status === 'Valid' && approval.odooAttendanceId) {
+    if (approval.requestType !== 'OVERTIME' && approval.status === 'Valid' && approval.odooAttendanceId) {
       const hasCorrectedIn  = approval.correctedCheckIn  && approval.correctedCheckIn  !== approval.checkIn;
       const hasCorrectedOut = approval.correctedCheckOut && approval.correctedCheckOut !== approval.checkOut;
       if (hasCorrectedIn || hasCorrectedOut) {
@@ -675,7 +798,7 @@ router.post('/attendance/action', async (req, res, next) => {
     res.json({
       success: true,
       data: approval,
-      message: `Attendance ${action === 'APPROVE' ? 'approved' : 'rejected'} successfully`
+      message: `${approval.requestType === 'OVERTIME' ? 'Overtime' : 'Attendance'} ${action === 'APPROVE' ? 'approved' : 'rejected'} successfully`
     });
   } catch (error) {
     next(error);
@@ -790,10 +913,10 @@ router.post('/attendance/override', async (req, res, next) => {
       });
     }
 
-    await approval.save();
+    await saveAttendanceApproval(approval);
 
     // --- Sync corrected times back to Odoo when admin force-approves ---
-    if (approval.status === 'Valid' && approval.odooAttendanceId) {
+    if (approval.requestType !== 'OVERTIME' && approval.status === 'Valid' && approval.odooAttendanceId) {
       const hasCorrectedIn  = approval.correctedCheckIn  && approval.correctedCheckIn  !== approval.checkIn;
       const hasCorrectedOut = approval.correctedCheckOut && approval.correctedCheckOut !== approval.checkOut;
       if (hasCorrectedIn || hasCorrectedOut) {

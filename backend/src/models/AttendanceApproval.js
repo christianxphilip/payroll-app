@@ -34,6 +34,14 @@ const attendanceApprovalSchema = new mongoose.Schema({
   correctedCheckOut: {
     type: Date
   },
+  requestType: {
+    type: String,
+    enum: ['CORRECTION', 'OVERTIME']
+  },
+  overtimeHours: {
+    type: Number,
+    min: 0.01
+  },
   reason: {
     type: String,
     trim: true,
@@ -95,10 +103,16 @@ const attendanceApprovalSchema = new mongoose.Schema({
     default: ''
   }
 }, {
-  timestamps: true
+  timestamps: true,
+  optimisticConcurrency: true
 });
 
 attendanceApprovalSchema.index({ employeeId: 1, odooAttendanceId: 1 });
+
+attendanceApprovalSchema.index(
+  { employeeId: 1, odooAttendanceId: 1, requestType: 1 },
+  { unique: true, partialFilterExpression: { requestType: 'OVERTIME' } }
+);
 
 const AttendanceApproval = mongoose.model('AttendanceApproval', attendanceApprovalSchema, 'payroll_app_attendance_approvals');
 

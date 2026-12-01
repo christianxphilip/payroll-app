@@ -163,10 +163,10 @@ const ApprovalsPage = () => {
       setRequestLock(res.data || { lockedThrough: null, scheduledLockedThrough: null, scheduledAt: null, updatedAt: null, updatedBy: '' });
       if (!lockedThrough) setAutoLock(current => ({ ...current, enabled: false }));
       showToast('success', scheduleValue
-        ? `Correction request lock scheduled for ${new Date(scheduleValue).toLocaleString('en-PH')}`
+        ? `Attendance request lock scheduled for ${new Date(scheduleValue).toLocaleString('en-PH')}`
         : lockedThrough
-          ? `Correction requests locked through ${lockedThrough}`
-          : 'Attendance correction requests reopened; automatic and scheduled locks disabled');
+          ? `Attendance requests locked through ${lockedThrough}`
+          : 'Attendance requests reopened; automatic and scheduled locks disabled');
     } catch (err) {
       showToast('error', err.response?.data?.error || 'Failed to update request deadline');
     } finally {
@@ -194,11 +194,12 @@ const ApprovalsPage = () => {
       setDecisionModal(prev => ({ ...prev, submitting: true }));
       await employeePortalAPI.takeApprovalAction({
         approvalId: decisionModal.approval._id,
+        expectedStatus: decisionModal.approval.status,
         action: decisionModal.action,
         notes: decisionModal.notes
       });
 
-      showToast('success', `Attendance request ${decisionModal.action === 'APPROVE' ? 'approved' : 'rejected'} successfully`);
+      showToast('success', `${decisionModal.approval.requestType === 'OVERTIME' ? 'Overtime' : 'Attendance'} request ${decisionModal.action === 'APPROVE' ? 'approved' : 'rejected'} successfully`);
       setDecisionModal(prev => ({ ...prev, isOpen: false }));
       fetchApprovals();
     } catch (err) {
@@ -289,7 +290,7 @@ const ApprovalsPage = () => {
         <div>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Attendance Approvals</h1>
           <p className="mt-1 text-sm text-gray-500">
-            Review, approve, reject, or administrative override for timesheet correction requests across all employees.
+            Review, approve, reject, or administrative override for time-log corrections and overtime requests across all employees.
           </p>
         </div>
         <button
@@ -313,7 +314,7 @@ const ApprovalsPage = () => {
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-bold text-gray-900">Correction Request Deadlines</h2>
+              <h2 className="text-sm font-bold text-gray-900">Attendance Request Deadlines</h2>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                 requestLock.lockedThrough ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'
               }`}>
@@ -335,7 +336,7 @@ const ApprovalsPage = () => {
         </button>
       </section>
 
-      <Modal isOpen={deadlineModalOpen} onClose={() => setDeadlineModalOpen(false)} title="Manage Correction Request Deadlines" maxWidth="3xl" contentClassName="sm:p-5">
+      <Modal isOpen={deadlineModalOpen} onClose={() => setDeadlineModalOpen(false)} title="Manage Attendance Request Deadlines" maxWidth="3xl" contentClassName="sm:p-5">
       <div className="space-y-5 text-left">
         <div className="mb-4 rounded-xl border border-indigo-100 bg-indigo-50/60 p-4">
           <div className="space-y-4">
@@ -430,9 +431,9 @@ const ApprovalsPage = () => {
         </div>
         <div className="space-y-4 rounded-xl border border-gray-200 p-4">
           <div>
-            <h2 className="text-sm font-bold text-gray-900">Attendance Correction Request Deadline</h2>
+            <h2 className="text-sm font-bold text-gray-900">Attendance Request Deadline</h2>
             <p className="mt-1 max-w-2xl text-xs text-gray-500">
-              Locking a cutoff prevents employees from creating new correction requests for that cutoff and every earlier date. Existing requests remain available for approval.
+              Locking a cutoff prevents employees from creating new correction and overtime requests for that cutoff and every earlier date. Existing requests remain available for approval.
             </p>
             <div className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
               requestLock.lockedThrough ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
@@ -616,7 +617,7 @@ const ApprovalsPage = () => {
               <tr>
                 <th className="px-5 py-3.5">Employee</th>
                 <th className="px-4 py-3.5">Original Punch</th>
-                <th className="px-4 py-3.5">Requested Correction &amp; Reason</th>
+                <th className="px-4 py-3.5">Request &amp; Reason</th>
                 <th className="px-4 py-3.5">Approver Assigned</th>
                 <th className="px-4 py-3.5">Status</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
@@ -645,7 +646,9 @@ const ApprovalsPage = () => {
 
                     {/* Corrected & Reason */}
                     <td className="px-4 py-4">
-                      {(app.correctedCheckIn || app.correctedCheckOut) ? (
+                      {app.requestType === 'OVERTIME' ? (
+                        <div className="font-medium text-indigo-700">Overtime · {app.overtimeHours.toFixed(2)} h</div>
+                      ) : (app.correctedCheckIn || app.correctedCheckOut) ? (
                         <div className="font-medium text-indigo-700">
                           {app.correctedCheckIn && <div>In: {formatDateTime(app.correctedCheckIn)}</div>}
                           {app.correctedCheckOut && <div>Out: {formatDateTime(app.correctedCheckOut)}</div>}

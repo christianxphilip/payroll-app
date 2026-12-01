@@ -20,6 +20,35 @@ const toDateTimeLocalValue = (dateObj) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
+const weekday = new Intl.DateTimeFormat('en-PH', { weekday: 'short', timeZone: 'UTC' });
+const gridDate = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' });
+const punchTime = new Intl.DateTimeFormat('en-PH', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Manila' });
+
+const getTimeLogDays = (range, records) => {
+  const byDate = new Map();
+  for (const record of records) {
+    const punches = byDate.get(record.workDate) || [];
+    punches.push(record);
+    byDate.set(record.workDate, punches);
+  }
+
+  const days = [];
+  const end = new Date(`${range.endDate}T00:00:00Z`);
+  for (let date = new Date(`${range.startDate}T00:00:00Z`); date <= end; date.setUTCDate(date.getUTCDate() + 1)) {
+    const key = date.toISOString().slice(0, 10);
+    const punches = byDate.get(key) || [];
+    days.push({ key, date: new Date(date), punches: punches.sort((a, b) => odooDate(a.checkIn) - odooDate(b.checkIn)) });
+  }
+  return days;
+};
+
+const overtimeStatus = {
+  Valid: 'Approved',
+  Invalid: 'Rejected',
+  'For L1 Approval': 'For L1 Approval',
+  'For L2 Approval': 'For L2 Approval'
+};
+
 const EmployeeTimesheetPage = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -53,6 +82,8 @@ const EmployeeTimesheetPage = () => {
     submitting: false
   });
 
+  const [overtimeModal, setOvertimeModal] = useState(null);
+
   // Action / Reject modal
   const [actionModal, setActionModal] = useState({
     isOpen: false,
@@ -76,7 +107,10 @@ const EmployeeTimesheetPage = () => {
   };
 
   const getPageRange = (pageNumber) => {
-    let cutoff = cutoffFor(new Date());
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(new Date());
+    let cutoff = cutoffFor(new Date(`${today}T00:00:00`));
     for (let index = 0; index < pageNumber; index += 1) {
       const previousDay = new Date(`${cutoff.startDate}T00:00:00`);
       previousDay.setDate(previousDay.getDate() - 1);
@@ -202,17 +236,41 @@ const EmployeeTimesheetPage = () => {
     }
   };
 
+  const submitOvertime = async (event) => {
+    event.preventDefault();
+    const { record, hours, reason } = overtimeModal;
+    setOvertimeModal(prev => ({ ...prev, submitting: true, error: '' }));
+    try {
+      await employeePortalAPI.requestOvertime({
+        odooAttendanceId: record.id,
+        date: record.workDate,
+        overtimeHours: Number(hours),
+        reason
+      });
+      setOvertimeModal(null);
+      showToast('success', 'Overtime submitted for L1 approval');
+      loadAttendance(range);
+    } catch (err) {
+      setOvertimeModal(prev => ({
+        ...prev,
+        submitting: false,
+        error: err.response?.data?.error || 'Failed to submit overtime request'
+      }));
+    }
+  };
+
   const handleAction = async () => {
     if (!actionModal.approval) return;
     try {
       setActionModal(prev => ({ ...prev, submitting: true }));
       await employeePortalAPI.takeApprovalAction({
         approvalId: actionModal.approval._id,
+        expectedStatus: actionModal.approval.status,
         action: actionModal.action,
         notes: actionModal.notes
       });
 
-      showToast('success', `Attendance ${actionModal.action === 'APPROVE' ? 'approved' : 'rejected'} successfully`);
+      showToast('success', `${actionModal.approval.requestType === 'OVERTIME' ? 'Overtime' : 'Attendance'} ${actionModal.action === 'APPROVE' ? 'approved' : 'rejected'} successfully`);
       setActionModal(prev => ({ ...prev, isOpen: false }));
       if (activeTab === 'approvals') {
         loadPendingApprovals();
@@ -263,11 +321,6 @@ const EmployeeTimesheetPage = () => {
         );
     }
   };
-
-  // Summary counts
-  const validCount = records.filter(r => r.status === 'Valid').length;
-  const invalidCount = records.filter(r => r.status === 'Invalid').length;
-  const pendingCount = records.filter(r => r.status === 'For L1 Approval' || r.status === 'For L2 Approval').length;
 
   return (
     <div className="min-h-screen bg-gray-50 pb-12">
@@ -358,7 +411,7 @@ const EmployeeTimesheetPage = () => {
           <p className="mt-1 text-sm text-gray-500">
             {activeTab === 'timesheet'
               ? 'Attendance logs synchronized from Odoo and approval workflow.'
-              : 'Review and approve timesheet corrections requested by employees.'}
+              : 'Review time-log corrections and overtime requests.'}
           </p>
         </div>
 
@@ -386,16 +439,16 @@ const EmployeeTimesheetPage = () => {
 
             {requestLock.lockedThrough && (
               <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                <div className="font-semibold">Attendance correction deadline is closed</div>
+                <div className="font-semibold">Attendance request deadline is closed</div>
                 <div className="mt-0.5 text-xs text-amber-800">
-                  New correction requests for attendance dated {requestLock.lockedThrough} or earlier are locked. Existing requests can still be reviewed.
+                  New correction and overtime requests for attendance dated {requestLock.lockedThrough} or earlier are locked. Existing requests can still be reviewed.
                 </div>
               </div>
             )}
 
             {!requestLock.lockedThrough && requestLock.scheduledAt && requestLock.scheduledLockedThrough && (
               <div className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
-                <div className="font-semibold">Upcoming attendance correction deadline</div>
+                <div className="font-semibold">Upcoming attendance request deadline</div>
                 <div className="mt-0.5 text-xs text-indigo-800">
                   Requests for {requestLock.scheduledLockedThrough} and earlier will close on{' '}
                   {new Date(requestLock.scheduledAt).toLocaleString('en-PH', {
@@ -409,7 +462,7 @@ const EmployeeTimesheetPage = () => {
 
             {!requestLock.lockedThrough && !requestLock.scheduledAt && requestLock.automatic?.enabled && requestLock.automatic?.nextLock && (
               <div className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
-                <div className="font-semibold">Upcoming attendance correction deadline</div>
+                <div className="font-semibold">Upcoming attendance request deadline</div>
                 <div className="mt-0.5 text-xs text-indigo-800">
                   Requests for {requestLock.automatic.nextLock.cutoffEnd} and earlier will close automatically on{' '}
                   {new Date(requestLock.automatic.nextLock.scheduledAt).toLocaleString('en-PH', {
@@ -419,159 +472,113 @@ const EmployeeTimesheetPage = () => {
               </div>
             )}
 
-            {/* Attendance Window Controls */}
-            <div className="mb-5 flex flex-col gap-3 rounded-xl border bg-white p-4 sm:flex-row sm:items-center sm:justify-between shadow-sm">
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                  Payroll cutoff
-                </div>
-                <div className="mt-1 text-sm font-bold text-gray-900">
-                  {range.startDate} – {range.endDate}
-                </div>
-                <div className="mt-1 text-xs text-gray-500">
-                  Showing the current or either of the two previous payroll cutoffs.
-                </div>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-100 px-4 py-2">
+              <div className="text-sm font-semibold text-slate-800">
+                Payroll cutoff <span className="ml-2 tabular-nums">{range.startDate} – {range.endDate}</span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="flex gap-2">
                 <button
                   type="button"
                   disabled={loading || page >= 2}
-                  onClick={() => setPage(current => Math.min(2, current + 1))}
-                  className="h-10 rounded-lg border border-gray-300 px-4 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+                  onClick={() => setPage(current => current + 1)}
+                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                 >
-                  ← Previous Cutoff
+                  ← Previous cutoff
                 </button>
                 <button
                   type="button"
                   disabled={loading || page === 0}
-                  onClick={() => setPage(current => Math.max(0, current - 1))}
-                  className="h-10 rounded-lg bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+                  onClick={() => setPage(current => current - 1)}
+                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                 >
-                  Current Cutoff →
+                  Next cutoff →
                 </button>
               </div>
             </div>
 
             {error && (
-              <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                {error}
-              </div>
+              <div className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>
             )}
 
-            {/* Summary Cards - Strictly NO Hours */}
-            {!error && !loading && (
-              <div className="mb-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="rounded-xl border bg-white p-4 shadow-sm">
-                  <div className="text-xs font-semibold uppercase text-gray-500">Total Records</div>
-                  <div className="mt-1 text-2xl font-bold text-gray-900">{records.length}</div>
-                </div>
-                <div className="rounded-xl border bg-white p-4 shadow-sm">
-                  <div className="text-xs font-semibold uppercase text-emerald-600">Valid</div>
-                  <div className="mt-1 text-2xl font-bold text-emerald-700">{validCount}</div>
-                </div>
-                <div className="rounded-xl border bg-white p-4 shadow-sm">
-                  <div className="text-xs font-semibold uppercase text-red-600">Invalid</div>
-                  <div className="mt-1 text-2xl font-bold text-red-700">{invalidCount}</div>
-                </div>
-                <div className="rounded-xl border bg-white p-4 shadow-sm">
-                  <div className="text-xs font-semibold uppercase text-amber-600">In Approval</div>
-                  <div className="mt-1 text-2xl font-bold text-amber-700">{pendingCount}</div>
-                </div>
-              </div>
-            )}
-
-            {/* Attendance Table - Strictly NO Hours */}
             {loading ? (
-              <div className="flex justify-center py-16">
+              <div className="flex justify-center py-16" role="status" aria-label="Loading time logs">
                 <div className="h-8 w-8 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
               </div>
-            ) : !error && records.length === 0 ? (
-              <div className="rounded-2xl border bg-white p-12 text-center text-sm text-gray-500">
-                No attendance records found for this date range.
-              </div>
             ) : !error && (
-              <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
-                <div className="hidden grid-cols-[minmax(190px,1fr)_minmax(190px,1fr)_150px_180px] gap-5 border-b bg-gray-50 px-5 py-3 text-xs font-bold uppercase tracking-wide text-gray-500 lg:grid">
-                  <span>Time In</span>
-                  <span>Time Out</span>
-                  <span>Status</span>
-                  <span>Action</span>
-                </div>
-                <div className="divide-y divide-gray-100">
-                  {records.map((record) => {
-                    const isInvalid = record.status === 'Invalid';
-                    const isPending = record.status === 'For L1 Approval' || record.status === 'For L2 Approval';
-
-                    return (
-                      <div
-                        key={record.id}
-                        className={`grid gap-3 px-4 py-4 text-sm transition-colors sm:px-5 lg:grid-cols-[minmax(190px,1fr)_minmax(190px,1fr)_150px_180px] lg:items-center lg:gap-5 ${
-                          isInvalid ? 'border-l-4 border-red-500 bg-red-50/40' : ''
-                        } ${isPending ? 'border-l-4 border-amber-400 bg-amber-50/30' : 'hover:bg-gray-50/60'}`}
-                      >
-                        {/* Time In */}
-                        <div>
-                          <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-gray-400 lg:hidden">Time In</span>
-                          <span className="font-medium text-gray-900">{formatDateTime(record.checkIn)}</span>
-                          {record.approvalDetails?.correctedCheckIn && (
-                            <div className="text-[11px] text-indigo-600">
-                              Corrected: {formatDateTime(record.approvalDetails.correctedCheckIn)}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Time Out */}
-                        <div>
-                          <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-gray-400 lg:hidden">Time Out</span>
-                          <span className={record.checkOut ? 'font-medium text-gray-900' : 'font-semibold text-red-600'}>
-                            {formatDateTime(record.checkOut)}
-                          </span>
-                          {record.approvalDetails?.correctedCheckOut && (
-                            <div className="text-[11px] text-indigo-600">
-                              Corrected: {formatDateTime(record.approvalDetails.correctedCheckOut)}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Status */}
-                        <div>
-                          <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wide text-gray-400 lg:hidden">Status</span>
-                          {renderStatusBadge(record.status)}
-                          {record.approvalDetails?.rejectionReason && (
-                            <div className="mt-1 text-[11px] text-red-600">
-                              Reason: {record.approvalDetails.rejectionReason}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Action */}
-                        <div>
-                          <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wide text-gray-400 lg:hidden">Action</span>
-                          {isInvalid && !record.requestLocked && (
-                            <button
-                              type="button"
-                              onClick={() => openRequestModal(record)}
-                              className="min-h-9 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
-                            >
-                              Request Approval
-                            </button>
-                          )}
-                          {isInvalid && record.requestLocked && (
-                            <span className="inline-flex min-h-9 items-center rounded-lg border border-gray-200 bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-500">
-                              Requests Closed
-                            </span>
-                          )}
-                          {isPending && (
-                            <span className="text-xs italic text-gray-500">
-                              Awaiting {record.status === 'For L1 Approval' ? (employee?.l1ApproverName || 'L1') : (employee?.l2ApproverName || 'L2')}
-                            </span>
-                          )}
-                          {!isInvalid && !isPending && <span className="text-gray-300">—</span>}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+              <div className="overflow-x-auto rounded-lg border border-slate-300">
+                <table className="w-full min-w-[740px] text-left text-sm text-slate-900">
+                  <thead className="border-b border-slate-300 bg-slate-200 text-xs font-semibold text-slate-700">
+                    <tr>
+                      {['Date', 'Day', 'Time In', 'Time Out', 'Hours', 'Status', 'Actions'].map(label => (
+                        <th key={label} scope="col" className="whitespace-nowrap px-3 py-2">{label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  {getTimeLogDays(range, records).map(({ key, date, punches }, index) => (
+                    <tbody key={key} className={index % 2 === 0 ? 'bg-blue-50' : 'bg-slate-100'}>
+                      {(punches.length ? punches : [null]).map((record, punchIndex) => {
+                        const overtime = record?.overtimeRequest;
+                        const canFileOvertime = record?.status === 'Valid' && record.checkOut && record.workedHours >= 0.01 &&
+                          (!overtime || overtime.status === 'Invalid');
+                        return (
+                          <tr key={record?.id || key} className="border-b border-white align-top hover:bg-amber-50">
+                            {punchIndex === 0 && (
+                              <>
+                                <th scope="rowgroup" rowSpan={punches.length || 1} className="whitespace-nowrap px-3 py-2 font-medium tabular-nums">{gridDate.format(date)}</th>
+                                <td rowSpan={punches.length || 1} className="px-3 py-2">{weekday.format(date)}</td>
+                              </>
+                            )}
+                            <td className="whitespace-nowrap px-3 py-2">
+                              {record?.checkIn ? punchTime.format(odooDate(record.checkIn)) : '—'}
+                              {record?.approvalDetails?.correctedCheckIn && (
+                                <div className="text-xs text-indigo-700">Corrected {formatDateTime(record.approvalDetails.correctedCheckIn)}</div>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2">
+                              {record?.checkOut ? punchTime.format(odooDate(record.checkOut)) : record ? 'Missing' : '—'}
+                              {record?.approvalDetails?.correctedCheckOut && (
+                                <div className="text-xs text-indigo-700">Corrected {formatDateTime(record.approvalDetails.correctedCheckOut)}</div>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 tabular-nums">{(record?.workedHours || 0).toFixed(2)}</td>
+                            <td className="px-3 py-2">
+                              {record && renderStatusBadge(record.status)}
+                              {record?.approvalDetails?.rejectionReason && (
+                                <div className="mt-1 text-xs text-red-700">{record.approvalDetails.rejectionReason}</div>
+                              )}
+                              {overtime && (
+                                <div className="mt-1 text-xs font-medium">
+                                  OT {overtime.overtimeHours.toFixed(2)} h · {overtimeStatus[overtime.status]}
+                                  {overtime.rejectionReason && <div className="text-red-700">{overtime.rejectionReason}</div>}
+                                </div>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2 text-xs">
+                              {record?.status === 'Invalid' && (
+                                record.requestLocked ? <span className="text-slate-600">Requests closed</span> : (
+                                  <button type="button" onClick={() => openRequestModal(record)} className="font-semibold text-indigo-700 hover:underline">
+                                    Request correction
+                                  </button>
+                                )
+                              )}
+                              {canFileOvertime && (
+                                record.overtimeRequestLocked ? <span className="text-slate-600">OT filing closed</span> : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setOvertimeModal({ record, hours: overtime?.overtimeHours ?? '', reason: overtime?.reason ?? '', submitting: false, error: '' })}
+                                    className="font-semibold text-indigo-700 hover:underline"
+                                  >
+                                    {overtime ? 'Refile OT' : 'File OT'}
+                                  </button>
+                                )
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  ))}
+                </table>
               </div>
             )}
           </>
@@ -593,7 +600,7 @@ const EmployeeTimesheetPage = () => {
                 <div className="hidden grid-cols-[1.5fr_1.5fr_1.5fr_1fr_auto] gap-4 border-b bg-gray-50 px-5 py-3 text-xs font-bold uppercase text-gray-500 sm:grid">
                   <span>Employee</span>
                   <span>Original Punch</span>
-                  <span>Corrected Punch &amp; Reason</span>
+                  <span>Request &amp; Reason</span>
                   <span>Stage</span>
                   <span className="text-right">Decision</span>
                 </div>
@@ -617,6 +624,9 @@ const EmployeeTimesheetPage = () => {
 
                       {/* Corrected & Reason */}
                       <div className="text-xs space-y-1">
+                        {app.requestType === 'OVERTIME' && (
+                          <div className="font-medium text-indigo-700">Overtime · {app.overtimeHours.toFixed(2)} h</div>
+                        )}
                         {(app.correctedCheckIn || app.correctedCheckOut) && (
                           <div className="font-medium text-indigo-700">
                             {app.correctedCheckIn && <span>In: {formatDateTime(app.correctedCheckIn)} </span>}
@@ -729,11 +739,51 @@ const EmployeeTimesheetPage = () => {
         )}
       </Modal>
 
+      <Modal
+        isOpen={Boolean(overtimeModal)}
+        onClose={() => { if (!overtimeModal?.submitting) setOvertimeModal(null); }}
+        title="File Overtime"
+      >
+        {overtimeModal && (
+          <form onSubmit={submitOvertime} className="space-y-4 text-sm">
+            <p className="rounded-lg border bg-gray-50 p-3">
+              {overtimeModal.record.workDate} · {overtimeModal.record.workedHours.toFixed(2)} logged hours
+            </p>
+            {overtimeModal.error && <p role="alert" className="text-red-700">{overtimeModal.error}</p>}
+            <label className="block font-semibold">
+              Overtime hours
+              <input
+                type="number" required min="0.01" max={overtimeModal.record.workedHours.toFixed(2)} step="0.01"
+                value={overtimeModal.hours}
+                onChange={e => setOvertimeModal(prev => ({ ...prev, hours: e.target.value }))}
+                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
+              />
+            </label>
+            <label className="block font-semibold">
+              Reason for overtime
+              <textarea
+                required rows={3} value={overtimeModal.reason}
+                onChange={e => setOvertimeModal(prev => ({ ...prev, reason: e.target.value }))}
+                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={overtimeModal.submitting} onClick={() => setOvertimeModal(null)} className="rounded-lg border px-4 py-2">
+                Cancel
+              </button>
+              <button type="submit" disabled={overtimeModal.submitting || !overtimeModal.reason.trim()} className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white disabled:opacity-50">
+                {overtimeModal.submitting ? 'Submitting…' : 'Submit for L1 Approval'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
       {/* MODAL 2: Approver Decision Modal */}
       <Modal
         isOpen={actionModal.isOpen}
         onClose={() => setActionModal(prev => ({ ...prev, isOpen: false }))}
-        title={`${actionModal.action === 'APPROVE' ? 'Approve' : 'Reject'} Timesheet Correction`}
+        title={`${actionModal.action === 'APPROVE' ? 'Approve' : 'Reject'} ${actionModal.approval?.requestType === 'OVERTIME' ? 'Overtime Request' : 'Timesheet Correction'}`}
       >
         {actionModal.approval && (
           <div className="space-y-4 text-sm">
