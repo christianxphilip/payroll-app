@@ -9,7 +9,7 @@ import Settings from '../models/Settings.js';
 import { authenticate } from '../middleware/authMiddleware.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { getPayRunTimesheetLogs } from '../services/payslipTimesheetService.js';
-import { findOdooEmployeeByName, getEmployeeAttendance, updateOdooAttendance } from '../services/odooAttendanceService.js';
+import { findOdooEmployeeByName, getEmployeeAttendance, updateOdooAttendance, createOdooAttendance } from '../services/odooAttendanceService.js';
 
 const router = express.Router();
 
@@ -65,6 +65,21 @@ const saveAttendanceApproval = async (approval) => {
       throw new AppError('This request was updated. Refresh the timesheet or approvals list and try again.', 409);
     }
     throw error;
+  }
+};
+
+const syncMissingLog = async (approval, employee) => {
+  if (approval.requestType !== 'MISSING_LOG' || approval.status !== 'Valid' || approval.odooAttendanceId) return;
+  if (!employee.odooEmployeeId) throw new AppError('This employee needs an Odoo attendance profile', 409);
+  try {
+    approval.odooAttendanceId = await createOdooAttendance({
+      odooEmployeeId: employee.odooEmployeeId,
+      checkIn: approval.correctedCheckIn,
+      checkOut: approval.correctedCheckOut
+    });
+  } catch (error) {
+    console.error('[Odoo sync] Failed to create attendance:', error.message);
+    throw new AppError('Odoo could not create the time log. Check for overlapping punches and try again.', 502);
   }
 };
 
@@ -249,13 +264,19 @@ router.get('/attendance', async (req, res, next) => {
     const odooIds = attendance.map(a => a.id);
     const approvals = await AttendanceApproval.find({
       employeeId: employee._id,
-      odooAttendanceId: { $in: odooIds }
+      $or: [
+        { odooAttendanceId: { $in: odooIds } },
+        { requestType: 'MISSING_LOG', date: { $gte: startDate, $lte: endDate } }
+      ]
     });
     const correctionMap = new Map();
     const overtimeMap = new Map();
     approvals.forEach(app => {
+      if (!app.odooAttendanceId) return;
       const map = app.requestType === 'OVERTIME' ? overtimeMap : correctionMap;
-      map.set(app.odooAttendanceId, app);
+      if (app.requestType !== 'MISSING_LOG' || !map.has(app.odooAttendanceId)) {
+        map.set(app.odooAttendanceId, app);
+      }
     });
 
     // Check count of pending approvals the logged-in user can review
@@ -316,6 +337,9 @@ router.get('/attendance', async (req, res, next) => {
     res.json({
       success: true,
       data: enrichedAttendance,
+      missingLogRequests: approvals.filter(app =>
+        app.requestType === 'MISSING_LOG' && !odooIds.includes(app.odooAttendanceId)
+      ),
       employee: {
         id: employee._id,
         name: employee.employeeName,
@@ -514,7 +538,7 @@ router.post('/attendance/request-approval', async (req, res, next) => {
     let approval = await AttendanceApproval.findOne({
       employeeId: employee._id,
       odooAttendanceId: Number(odooAttendanceId),
-      requestType: { $ne: 'OVERTIME' }
+      requestType: { $nin: ['OVERTIME', 'MISSING_LOG'] }
     });
 
     if (!approval) {
@@ -550,6 +574,71 @@ router.post('/attendance/request-approval', async (req, res, next) => {
       data: approval,
       message: 'Attendance submitted for L1 approval'
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// File a request when a whole attendance log is missing.
+router.post('/attendance/missing-log', async (req, res, next) => {
+  try {
+    const { employee } = await resolveEmployee(req);
+    const { date, correctedCheckIn, correctedCheckOut, reason } = req.body;
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        !getAllowedAttendanceCutoffs().some(cutoff => date >= cutoff.startDate && date <= cutoff.endDate)) {
+      throw new AppError('Choose a date within an available payroll cutoff', 400);
+    }
+
+    if (typeof correctedCheckIn !== 'string' || typeof correctedCheckOut !== 'string') {
+      throw new AppError('Time in and time out are required', 400);
+    }
+    const start = new Date(correctedCheckIn);
+    const end = new Date(correctedCheckOut);
+    const nextMorning = new Date(`${date}T05:00:00+08:00`);
+    nextMorning.setUTCDate(nextMorning.getUTCDate() + 1);
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) ||
+        start < new Date(`${date}T10:00:00+08:00`) || start >= end || end > nextMorning || end > new Date()) {
+      throw new AppError('Enter completed time in and time out in order, within the selected attendance day', 400);
+    }
+    if (typeof reason !== 'string' || !reason.trim()) throw new AppError('A reason is required', 400);
+
+    const { lockedThrough } = await getAttendanceRequestLock();
+    if (lockedThrough && date <= lockedThrough) throw new AppError('Attendance requests are closed for this date', 403);
+    if (!employee.odooEmployeeId) throw new AppError('Open your attendance before requesting a time log', 400);
+
+    const attendance = await getEmployeeAttendance({
+      odooEmployeeId: employee.odooEmployeeId, startDate: date, endDate: date
+    });
+    if (attendance.some(punch => operatingDate(punch.checkIn) === date)) {
+      throw new AppError('A time log already exists for this day. Refresh the timesheet to review it.', 409);
+    }
+
+    const key = { employeeId: employee._id, date, requestType: 'MISSING_LOG' };
+    const existing = await AttendanceApproval.findOne(key);
+    if (existing && (existing.status !== 'Invalid' || existing.odooAttendanceId)) {
+      throw new AppError('A time-log request already exists for this date', 409);
+    }
+    const approval = existing || new AttendanceApproval(key);
+    approval.set({
+      employeeName: employee.employeeName,
+      correctedCheckIn: start,
+      correctedCheckOut: end,
+      reason: reason.trim(),
+      status: 'For L1 Approval',
+      rejectionReason: '',
+      rejectedAt: undefined,
+      rejectedBy: undefined,
+      l1ApprovedAt: undefined,
+      l1ApprovedBy: undefined,
+      l2ApprovedAt: undefined,
+      l2ApprovedBy: undefined
+    });
+    approval.history.push({
+      action: 'SUBMITTED', byRole: req.user.role, byId: employee._id,
+      byName: employee.employeeName, notes: reason.trim()
+    });
+    await saveAttendanceApproval(approval);
+    res.status(201).json({ success: true, data: approval });
   } catch (error) {
     next(error);
   }
@@ -775,10 +864,11 @@ router.post('/attendance/action', async (req, res, next) => {
       });
     }
 
+    await syncMissingLog(approval, targetEmployee);
     await saveAttendanceApproval(approval);
 
     // --- Sync corrected times back to Odoo when the record is finally approved ---
-    if (approval.requestType !== 'OVERTIME' && approval.status === 'Valid' && approval.odooAttendanceId) {
+    if (!['OVERTIME', 'MISSING_LOG'].includes(approval.requestType) && approval.status === 'Valid' && approval.odooAttendanceId) {
       const hasCorrectedIn  = approval.correctedCheckIn  && approval.correctedCheckIn  !== approval.checkIn;
       const hasCorrectedOut = approval.correctedCheckOut && approval.correctedCheckOut !== approval.checkOut;
       if (hasCorrectedIn || hasCorrectedOut) {
@@ -913,10 +1003,11 @@ router.post('/attendance/override', async (req, res, next) => {
       });
     }
 
+    await syncMissingLog(approval, targetEmployee);
     await saveAttendanceApproval(approval);
 
     // --- Sync corrected times back to Odoo when admin force-approves ---
-    if (approval.requestType !== 'OVERTIME' && approval.status === 'Valid' && approval.odooAttendanceId) {
+    if (!['OVERTIME', 'MISSING_LOG'].includes(approval.requestType) && approval.status === 'Valid' && approval.odooAttendanceId) {
       const hasCorrectedIn  = approval.correctedCheckIn  && approval.correctedCheckIn  !== approval.checkIn;
       const hasCorrectedOut = approval.correctedCheckOut && approval.correctedCheckOut !== approval.checkOut;
       if (hasCorrectedIn || hasCorrectedOut) {

@@ -264,6 +264,7 @@ export const employeePortalAPI = {
   updateAttendanceRequestLock: (lockedThrough, scheduledAt) => api.put('/employee-portal/attendance/request-lock', { lockedThrough, scheduledAt }),
   updateAttendanceRequestLockAutomation: (automatic) => api.put('/employee-portal/attendance/request-lock/automation', automatic),
   getApproverStatus: () => api.get('/employee-portal/approver-status'),
+  requestMissingLog: (data) => api.post('/employee-portal/attendance/missing-log', data),
   requestOvertime: (data) => api.post('/employee-portal/attendance/overtime', data),
   requestApproval: (data) => api.post('/employee-portal/attendance/request-approval', data),
   getPendingApprovals: () => api.get('/employee-portal/attendance/pending-approvals'),

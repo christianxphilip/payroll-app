@@ -42,6 +42,10 @@ const getTimeLogDays = (range, records) => {
   return days;
 };
 
+const punchInputValue = (value) => value
+  ? new Date(new Date(value).getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 16)
+  : '';
+
 const overtimeStatus = {
   Valid: 'Approved',
   Invalid: 'Rejected',
@@ -57,6 +61,7 @@ const EmployeeTimesheetPage = () => {
   const [page, setPage] = useState(0);
   const [range, setRange] = useState({ startDate: '', endDate: '' });
   const [records, setRecords] = useState([]);
+  const [missingLogRequests, setMissingLogRequests] = useState([]);
   const [employee, setEmployee] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -125,6 +130,7 @@ const EmployeeTimesheetPage = () => {
       setError('');
       const response = await employeePortalAPI.getAttendance(requestedRange.startDate, requestedRange.endDate);
       setRecords(response.data || []);
+      setMissingLogRequests(response.missingLogRequests || []);
       setEmployee(response.employee || null);
       setRequestLock(response.requestLock || { lockedThrough: null, scheduledLockedThrough: null, scheduledAt: null, updatedAt: null, updatedBy: '' });
       const approver = Boolean(response.isApprover || response.employee?.isApprover);
@@ -198,15 +204,28 @@ const EmployeeTimesheetPage = () => {
       : 'Missing';
   };
 
-  const openRequestModal = (record) => {
+  const openRequestModal = (record, focusField) => {
     const inDate = odooDate(record.checkIn);
     const outDate = odooDate(record.checkOut);
     setRequestModal({
       isOpen: true,
       record,
+      focusField,
       correctedCheckIn: inDate ? toDateTimeLocalValue(inDate) : '',
       correctedCheckOut: outDate ? toDateTimeLocalValue(outDate) : '',
       reason: '',
+      submitting: false
+    });
+  };
+
+  const openMissingLogModal = (date, focusField, request) => {
+    setRequestModal({
+      isOpen: true,
+      record: { workDate: date, missing: true },
+      focusField,
+      correctedCheckIn: request ? punchInputValue(request.correctedCheckIn) : '',
+      correctedCheckOut: request ? punchInputValue(request.correctedCheckOut) : '',
+      reason: request?.reason || '',
       submitting: false
     });
   };
@@ -217,15 +236,24 @@ const EmployeeTimesheetPage = () => {
 
     try {
       setRequestModal(prev => ({ ...prev, submitting: true }));
-      await employeePortalAPI.requestApproval({
-        odooAttendanceId: requestModal.record.id,
-        date: requestModal.record.checkIn ? String(requestModal.record.checkIn).slice(0, 10) : range.startDate,
-        checkIn: requestModal.record.checkIn,
-        checkOut: requestModal.record.checkOut,
-        correctedCheckIn: requestModal.correctedCheckIn ? new Date(requestModal.correctedCheckIn).toISOString() : undefined,
-        correctedCheckOut: requestModal.correctedCheckOut ? new Date(requestModal.correctedCheckOut).toISOString() : undefined,
-        reason: requestModal.reason
-      });
+      if (requestModal.record.missing) {
+        await employeePortalAPI.requestMissingLog({
+          date: requestModal.record.workDate,
+          correctedCheckIn: `${requestModal.correctedCheckIn}:00+08:00`,
+          correctedCheckOut: `${requestModal.correctedCheckOut}:00+08:00`,
+          reason: requestModal.reason
+        });
+      } else {
+        await employeePortalAPI.requestApproval({
+          odooAttendanceId: requestModal.record.id,
+          date: requestModal.record.checkIn ? String(requestModal.record.checkIn).slice(0, 10) : range.startDate,
+          checkIn: requestModal.record.checkIn,
+          checkOut: requestModal.record.checkOut,
+          correctedCheckIn: requestModal.correctedCheckIn ? new Date(requestModal.correctedCheckIn).toISOString() : undefined,
+          correctedCheckOut: requestModal.correctedCheckOut ? new Date(requestModal.correctedCheckOut).toISOString() : undefined,
+          reason: requestModal.reason
+        });
+      }
 
       showToast('success', 'Submitted for L1 Approval successfully');
       setRequestModal(prev => ({ ...prev, isOpen: false }));
@@ -517,6 +545,14 @@ const EmployeeTimesheetPage = () => {
                   {getTimeLogDays(range, records).map(({ key, date, punches }, index) => (
                     <tbody key={key} className={index % 2 === 0 ? 'bg-blue-50' : 'bg-slate-100'}>
                       {(punches.length ? punches : [null]).map((record, punchIndex) => {
+                        const missingRequest = !record && missingLogRequests.find(request => request.date === key);
+                        const dayLocked = requestLock.lockedThrough && key <= requestLock.lockedThrough;
+                        const canAdd = !record && !dayLocked && (!missingRequest || missingRequest.status === 'Invalid');
+                        const canCorrect = record?.status === 'Invalid' && !record.requestLocked;
+                        const openPunch = field => {
+                          if (canAdd) openMissingLogModal(key, field, missingRequest);
+                          else if (canCorrect) openRequestModal(record, field);
+                        };
                         const overtime = record?.overtimeRequest;
                         const canFileOvertime = record?.status === 'Valid' && record.checkOut && record.workedHours >= 0.01 &&
                           (!overtime || overtime.status === 'Invalid');
@@ -528,14 +564,14 @@ const EmployeeTimesheetPage = () => {
                                 <td rowSpan={punches.length || 1} className="px-3 py-2">{weekday.format(date)}</td>
                               </>
                             )}
-                            <td className="whitespace-nowrap px-3 py-2">
-                              {record?.checkIn ? punchTime.format(odooDate(record.checkIn)) : '—'}
+                            <td onDoubleClick={() => openPunch('in')} className={`whitespace-nowrap px-3 py-2 ${canAdd || canCorrect ? 'cursor-pointer' : ''}`}>
+                              {record?.checkIn ? punchTime.format(odooDate(record.checkIn)) : missingRequest ? punchTime.format(odooDate(missingRequest.correctedCheckIn)) : '—'}
                               {record?.approvalDetails?.correctedCheckIn && (
                                 <div className="text-xs text-indigo-700">Corrected {formatDateTime(record.approvalDetails.correctedCheckIn)}</div>
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2">
-                              {record?.checkOut ? punchTime.format(odooDate(record.checkOut)) : record ? 'Missing' : '—'}
+                            <td onDoubleClick={() => openPunch('out')} className={`whitespace-nowrap px-3 py-2 ${canAdd || canCorrect ? 'cursor-pointer' : ''}`}>
+                              {record?.checkOut ? punchTime.format(odooDate(record.checkOut)) : record ? 'Missing' : missingRequest ? punchTime.format(odooDate(missingRequest.correctedCheckOut)) : '—'}
                               {record?.approvalDetails?.correctedCheckOut && (
                                 <div className="text-xs text-indigo-700">Corrected {formatDateTime(record.approvalDetails.correctedCheckOut)}</div>
                               )}
@@ -543,6 +579,8 @@ const EmployeeTimesheetPage = () => {
                             <td className="px-3 py-2 tabular-nums">{(record?.workedHours || 0).toFixed(2)}</td>
                             <td className="px-3 py-2">
                               {record && renderStatusBadge(record.status)}
+                              {missingRequest && renderStatusBadge(missingRequest.status)}
+                              {missingRequest?.rejectionReason && <div className="mt-1 text-xs text-red-700">{missingRequest.rejectionReason}</div>}
                               {record?.approvalDetails?.rejectionReason && (
                                 <div className="mt-1 text-xs text-red-700">{record.approvalDetails.rejectionReason}</div>
                               )}
@@ -554,6 +592,14 @@ const EmployeeTimesheetPage = () => {
                               )}
                             </td>
                             <td className="whitespace-nowrap px-3 py-2 text-xs">
+                              {canAdd && (
+                                <button type="button" onClick={() => openPunch('in')} className="font-semibold text-indigo-700 hover:underline">
+                                  {missingRequest ? 'Refile time log' : 'Add time log'}
+                                </button>
+                              )}
+                              {!record && dayLocked && (!missingRequest || missingRequest.status === 'Invalid') && (
+                                <span className="text-slate-600">Requests closed</span>
+                              )}
                               {record?.status === 'Invalid' && (
                                 record.requestLocked ? <span className="text-slate-600">Requests closed</span> : (
                                   <button type="button" onClick={() => openRequestModal(record)} className="font-semibold text-indigo-700 hover:underline">
@@ -671,21 +717,30 @@ const EmployeeTimesheetPage = () => {
       <Modal
         isOpen={requestModal.isOpen}
         onClose={() => setRequestModal(prev => ({ ...prev, isOpen: false }))}
-        title="Request Attendance Approval"
+        title={requestModal.record?.missing ? 'Add Time Log' : 'Request Attendance Approval'}
       >
         {requestModal.record && (
           <form onSubmit={handleRequestSubmit} className="space-y-4 text-sm">
+            {requestModal.record.missing ? (
+              <p className="rounded-lg border bg-gray-50 p-3">
+                {requestModal.record.workDate} · Manila time (10:00 AM to 5:00 AM the next day)
+              </p>
+            ) : (
             <div className="rounded-lg bg-gray-50 p-3 border text-xs text-gray-600 space-y-1">
               <div><span className="font-semibold text-gray-700">Original Time In:</span> {formatDateTime(requestModal.record.checkIn)}</div>
               <div><span className="font-semibold text-gray-700">Original Time Out:</span> {formatDateTime(requestModal.record.checkOut)}</div>
             </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Corrected Check In <span className="text-gray-400 font-normal">(Leave as is if unchanged)</span>
+                {requestModal.record.missing ? 'Time In *' : 'Corrected Check In (leave as is if unchanged)'}
               </label>
               <input
                 type="datetime-local"
+                required={requestModal.record.missing}
+                min={requestModal.record.missing ? `${requestModal.record.workDate}T10:00` : undefined}
+                autoFocus={requestModal.focusField === 'in'}
                 value={requestModal.correctedCheckIn}
                 onChange={e => setRequestModal({ ...requestModal, correctedCheckIn: e.target.value })}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
@@ -694,11 +749,12 @@ const EmployeeTimesheetPage = () => {
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Corrected Check Out <span className="text-red-500">*</span>
+                {requestModal.record.missing ? 'Time Out' : 'Corrected Check Out'} <span className="text-red-500">*</span>
               </label>
               <input
                 type="datetime-local"
                 required
+                autoFocus={requestModal.focusField === 'out'}
                 value={requestModal.correctedCheckOut}
                 onChange={e => setRequestModal({ ...requestModal, correctedCheckOut: e.target.value })}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
@@ -707,7 +763,7 @@ const EmployeeTimesheetPage = () => {
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Reason for Correction <span className="text-red-500">*</span>
+                Reason <span className="text-red-500">*</span>
               </label>
               <textarea
                 required

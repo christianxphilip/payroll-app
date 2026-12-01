@@ -139,3 +139,23 @@ export const updateOdooAttendance = async (odooAttendanceId, { checkIn, checkOut
 
   await invalidateEmployeeAttendanceCache(odooEmployeeId);
 };
+
+
+// Reuse a matching punch if Odoo created it before an interrupted approval save.
+export const createOdooAttendance = async ({ odooEmployeeId, checkIn, checkOut }) => {
+  const vals = {
+    employee_id: Number(odooEmployeeId),
+    check_in: checkIn.toISOString().slice(0, 19).replace('T', ' '),
+    check_out: checkOut.toISOString().slice(0, 19).replace('T', ' ')
+  };
+  const matches = await searchRead('hr.attendance', Object.entries(vals).map(([field, value]) =>
+    [field, '=', value]
+  ), ['id'], { limit: 1 });
+  const id = matches[0]?.id ?? (configuredMode() === 'json2'
+    ? await json2Call('hr.attendance', 'create', { vals_list: [vals] })
+    : await legacyCall('hr.attendance', 'create', [vals]));
+  const attendanceId = Array.isArray(id) ? id[0] : id;
+  if (!Number.isSafeInteger(attendanceId)) throw new Error('Odoo did not return a time-log ID.');
+  await invalidateEmployeeAttendanceCache(odooEmployeeId);
+  return attendanceId;
+};

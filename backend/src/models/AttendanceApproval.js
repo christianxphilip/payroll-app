@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 const attendanceApprovalSchema = new mongoose.Schema({
   odooAttendanceId: {
     type: Number,
-    required: true,
+    required() { return this.requestType !== 'MISSING_LOG'; },
     index: true
   },
   employeeId: {
@@ -36,7 +36,7 @@ const attendanceApprovalSchema = new mongoose.Schema({
   },
   requestType: {
     type: String,
-    enum: ['CORRECTION', 'OVERTIME']
+    enum: ['CORRECTION', 'OVERTIME', 'MISSING_LOG']
   },
   overtimeHours: {
     type: Number,
@@ -112,6 +112,11 @@ attendanceApprovalSchema.index({ employeeId: 1, odooAttendanceId: 1 });
 attendanceApprovalSchema.index(
   { employeeId: 1, odooAttendanceId: 1, requestType: 1 },
   { unique: true, partialFilterExpression: { requestType: 'OVERTIME' } }
+);
+
+attendanceApprovalSchema.index(
+  { employeeId: 1, date: 1, requestType: 1 },
+  { unique: true, partialFilterExpression: { requestType: 'MISSING_LOG' } }
 );
 
 const AttendanceApproval = mongoose.model('AttendanceApproval', attendanceApprovalSchema, 'payroll_app_attendance_approvals');
