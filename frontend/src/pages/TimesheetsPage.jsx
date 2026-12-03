@@ -949,6 +949,11 @@ const TimesheetsPage = () => {
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap text-sm text-right" key={`ot-${timesheet._id}-${timesheet.overtimeHours}`}>
                       {formatHours(timesheet.overtimeHours || 0)}
+                      {timesheet.approvedOvertimeHours > 0 && (
+                        <div className="text-xs font-medium text-emerald-700">
+                          Filed &amp; approved {formatHours(timesheet.approvedOvertimeHours)}
+                        </div>
+                      )}
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap text-sm text-center">
                       {timesheet.isHoliday ? (

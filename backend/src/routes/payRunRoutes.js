@@ -445,6 +445,7 @@ router.patch('/:id/status', async (req, res, next) => {
 
     // Track when a pay run was approved/paid
     if (status === 'APPROVED' && payRun.status === 'DRAFT') {
+      await recomputePayRunFromEmployees(payRun, { approvedOvertimeOnly: true });
       const thirteenthMonthRun = await ThirteenthMonthRun.findOne({ attachedPayRunId: payRun._id });
       if (thirteenthMonthRun) {
         thirteenthMonthRun.status = 'APPROVED';

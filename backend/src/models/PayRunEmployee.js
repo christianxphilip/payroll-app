@@ -21,6 +21,12 @@ const payRunEmployeeSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  approvedOvertimeAdditionalHours: {
+    total: Number,
+    regularHoliday: Number,
+    specialHoliday: Number,
+    filed: Number
+  },
   overtimeHours: {
     type: Number,
     default: 0

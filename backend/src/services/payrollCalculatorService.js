@@ -1,3 +1,4 @@
+import { getApprovedOvertimeByAttendance, getTimesheetOvertimeTotals } from './approvedOvertimeService.js';
 import TimesheetLog from '../models/TimesheetLog.js';
 import Employee from '../models/Employee.js';
 import AllowanceDeduction from '../models/AllowanceDeduction.js';
@@ -61,13 +62,17 @@ export const computePayRunForPeriod = async (payRun) => {
     employeeByName[e.employeeName] = e;
   });
 
+  const approvedOvertime = await getApprovedOvertimeByAttendance(logs);
   const results = [];
 
   for (const [employeeName, empLogs] of Object.entries(groups)) {
     const employee = employeeByName[employeeName];
     if (!employee) continue;
 
-    const totalHoursWorked = empLogs.reduce(
+    const {
+      regularOvertimeHours, overtimeRegularHolidayHours, overtimeSpecialHolidayHours, additional
+    } = getTimesheetOvertimeTotals(empLogs, employee, approvedOvertime);
+    const totalHoursWorked = additional.total + empLogs.reduce(
       (sum, l) => sum + (l.adjustedHoursWorked || 0),
       0
     );
@@ -75,49 +80,20 @@ export const computePayRunForPeriod = async (payRun) => {
       (sum, l) => sum + (l.ndHours || 0),
       0
     );
-    const regularHolidayHours = empLogs.reduce(
+    const regularHolidayHours = additional.regularHoliday + empLogs.reduce(
       (sum, l) =>
         l.isHoliday && l.holidayType === 'Regular'
           ? sum + (l.adjustedHoursWorked || 0)
           : sum,
       0
     );
-    const specialHolidayHours = empLogs.reduce(
+    const specialHolidayHours = additional.specialHoliday + empLogs.reduce(
       (sum, l) =>
         l.isHoliday && l.holidayType === 'Special'
           ? sum + (l.adjustedHoursWorked || 0)
           : sum,
       0
     );
-    
-    // Calculate overtime hours separately:
-    // - Regular overtime (non-holiday days)
-    // - Overtime on regular holidays
-    // - Overtime on special holidays
-    // NOTE: Overtime hours are only counted for FULL_TIME employees
-    let regularOvertimeHours = 0;
-    let overtimeRegularHolidayHours = 0;
-    let overtimeSpecialHolidayHours = 0;
-    
-    // Only count OT for full-time employees
-    if (employee.employmentType === 'FULL_TIME') {
-      empLogs.forEach(l => {
-        // OT calculation: ONLY use approved hours (adjustedHoursWorked > 8)
-        const approvedHours = l.adjustedHoursWorked !== undefined && l.adjustedHoursWorked !== null
-          ? l.adjustedHoursWorked
-          : Math.min(l.hoursWorked || 0, STANDARD_HOURS_PER_DAY);
-        if (approvedHours > STANDARD_HOURS_PER_DAY) {
-          const overtimeHours = approvedHours - STANDARD_HOURS_PER_DAY;
-          if (l.isHoliday && l.holidayType === 'Regular') {
-            overtimeRegularHolidayHours += overtimeHours;
-          } else if (l.isHoliday && l.holidayType === 'Special') {
-            overtimeSpecialHolidayHours += overtimeHours;
-          } else {
-            regularOvertimeHours += overtimeHours;
-          }
-        }
-      });
-    }
     
     const totalOvertimeHours = regularOvertimeHours + overtimeRegularHolidayHours + overtimeSpecialHolidayHours;
 
@@ -191,6 +167,7 @@ export const computePayRunForPeriod = async (payRun) => {
       employeeId: employee._id,
       employeeName,
       totalHoursWorked,
+      approvedOvertimeAdditionalHours: additional,
       overtimeHours: totalOvertimeHours,
       regularOvertimeHours,
       overtimeRegularHolidayHours,
@@ -238,13 +215,13 @@ export const computePayRunForPeriod = async (payRun) => {
 
 // Recompute pay for an existing pay run using current PayRunEmployee hours
 // but refreshed Allowance/Deduction data. Manual hour overrides are preserved.
-export const recomputePayRunFromEmployees = async (payRun) => {
+export const recomputePayRunFromEmployees = async (payRun, { approvedOvertimeOnly = false } = {}) => {
   const { payrollPeriodStart, payrollPeriodEnd, _id: payRunId, timesheetIds } = payRun;
 
   const entries = await PayRunEmployee.find({ payRunId }).lean();
   // If there are no employee entries yet (older pay runs), fall back to a full recompute
   if (!entries.length) {
-    return computePayRunForPeriod(payRun);
+    return approvedOvertimeOnly ? [] : computePayRunForPeriod(payRun);
   }
 
   const employeeIds = entries.map((e) => e.employeeId);
@@ -270,6 +247,7 @@ export const recomputePayRunFromEmployees = async (payRun) => {
   }
 
   const timesheetLogs = await TimesheetLog.find(query).lean();
+  const approvedOvertime = await getApprovedOvertimeByAttendance(timesheetLogs);
 
   // Group logs by employee name
   const logsByEmployee = {};
@@ -286,37 +264,18 @@ export const recomputePayRunFromEmployees = async (payRun) => {
     const employee = employeeById[entry.employeeId.toString()];
     if (!employee) continue;
 
-    const totalHoursWorked = entry.totalHoursWorked || 0;
-    const nightDiffHours = entry.nightDiffHours || 0;
-    const regularHolidayHours = entry.regularHolidayHours || 0;
-    const specialHolidayHours = entry.specialHolidayHours || 0;
-
-    // Recalculate overtime hours breakdown from timesheet logs
-    // NOTE: Overtime hours are only counted for FULL_TIME employees
-    const empLogs = logsByEmployee[entry.employeeName] || [];
-    let regularOvertimeHours = 0;
-    let overtimeRegularHolidayHours = 0;
-    let overtimeSpecialHolidayHours = 0;
-    
-    // Only count OT for full-time employees
-    if (employee.employmentType === 'FULL_TIME') {
-      empLogs.forEach(l => {
-        const approvedHours = l.adjustedHoursWorked !== undefined && l.adjustedHoursWorked !== null
-          ? l.adjustedHoursWorked
-          : Math.min(l.hoursWorked || 0, STANDARD_HOURS_PER_DAY);
-        if (approvedHours > STANDARD_HOURS_PER_DAY) {
-          const overtimeHours = approvedHours - STANDARD_HOURS_PER_DAY;
-          if (l.isHoliday && l.holidayType === 'Regular') {
-            overtimeRegularHolidayHours += overtimeHours;
-          } else if (l.isHoliday && l.holidayType === 'Special') {
-            overtimeSpecialHolidayHours += overtimeHours;
-          } else {
-            regularOvertimeHours += overtimeHours;
-          }
-        }
-      });
+    const {
+      regularOvertimeHours, overtimeRegularHolidayHours, overtimeSpecialHolidayHours, additional
+    } = getTimesheetOvertimeTotals(logsByEmployee[entry.employeeName] || [], employee, approvedOvertime);
+    const previous = entry.approvedOvertimeAdditionalHours || {};
+    if (approvedOvertimeOnly && !Object.keys(additional).some(key => Math.abs(additional[key] - (previous[key] || 0)) > 0.000001)) {
+      continue;
     }
-    
+    const totalHoursWorked = Math.max(0, (entry.totalHoursWorked || 0) - (previous.total || 0) + additional.total);
+    const regularHolidayHours = Math.max(0, (entry.regularHolidayHours || 0) - (previous.regularHoliday || 0) + additional.regularHoliday);
+    const specialHolidayHours = Math.max(0, (entry.specialHolidayHours || 0) - (previous.specialHoliday || 0) + additional.specialHoliday);
+    const nightDiffHours = entry.nightDiffHours || 0;
+
     const totalOvertimeHours = regularOvertimeHours + overtimeRegularHolidayHours + overtimeSpecialHolidayHours;
 
     const hourlyRate =
@@ -388,6 +347,10 @@ export const recomputePayRunFromEmployees = async (payRun) => {
       (entry.thirteenthMonthPay || 0);
 
     const payload = {
+      totalHoursWorked,
+      regularHolidayHours,
+      specialHolidayHours,
+      approvedOvertimeAdditionalHours: additional,
       basicSalary,
       thirteenthMonthEligibleBasic: basicSalary,
       compensationVersion: 2,

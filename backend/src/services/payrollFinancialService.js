@@ -1,3 +1,4 @@
+import { getApprovedOvertimeByAttendance, getPayableOvertime } from './approvedOvertimeService.js';
 import TimesheetLog from '../models/TimesheetLog.js';
 import Employee from '../models/Employee.js';
 import AllowanceDeduction from '../models/AllowanceDeduction.js';
@@ -79,6 +80,9 @@ export const generatePayrollFinancialReport = async (filters = {}) => {
   // Get settings for multipliers
   const settings = await Settings.getSettings();
   
+  const approvedOvertime = await getApprovedOvertimeByAttendance(logs);
+  const countedAttendanceIds = new Set();
+
   // Group by employee and calculate financial breakdown
   const reportMap = {};
   
@@ -116,39 +120,24 @@ export const generatePayrollFinancialReport = async (filters = {}) => {
     
     const emp = reportMap[log.employeeName];
     
-    // Calculate hourly rate
-    const hourlyRate = employee.wageType === 'DAILY'
-      ? (employee.wageRate || 0) / STANDARD_HOURS_PER_DAY
-      : employee.wageRate || 0;
-    
-    // Accumulate hours
-    emp.totalHoursWorked += log.adjustedHoursWorked || 0;
+    const { overtimeHours, additionalHours } = getPayableOvertime(
+      log, employee, approvedOvertime, countedAttendanceIds.has(log.odooAttendanceId)
+    );
+    if (log.odooAttendanceId) countedAttendanceIds.add(log.odooAttendanceId);
+
+    const payableHours = (log.adjustedHoursWorked || 0) + additionalHours;
+    emp.totalHoursWorked += payableHours;
     emp.nightDiffHours += log.ndHours || 0;
-    
     if (log.isHoliday && log.holidayType === 'Regular') {
-      emp.regularHolidayHours += log.adjustedHoursWorked || 0;
+      emp.regularHolidayHours += payableHours;
+      emp.overtimeRegularHolidayHours += overtimeHours;
+    } else if (log.isHoliday && log.holidayType === 'Special') {
+      emp.specialHolidayHours += payableHours;
+      emp.overtimeSpecialHolidayHours += overtimeHours;
+    } else {
+      emp.regularOvertimeHours += overtimeHours;
     }
-    if (log.isHoliday && log.holidayType === 'Special') {
-      emp.specialHolidayHours += log.adjustedHoursWorked || 0;
-    }
-    
-    // Calculate overtime hours breakdown (only for full-time employees)
-    if (employee.employmentType === 'FULL_TIME') {
-      const approvedHours = log.adjustedHoursWorked !== undefined && log.adjustedHoursWorked !== null
-        ? log.adjustedHoursWorked
-        : Math.min(log.hoursWorked || 0, STANDARD_HOURS_PER_DAY);
-      if (approvedHours > STANDARD_HOURS_PER_DAY) {
-        const overtimeHours = approvedHours - STANDARD_HOURS_PER_DAY;
-        if (log.isHoliday && log.holidayType === 'Regular') {
-          emp.overtimeRegularHolidayHours += overtimeHours;
-        } else if (log.isHoliday && log.holidayType === 'Special') {
-          emp.overtimeSpecialHolidayHours += overtimeHours;
-        } else {
-          emp.regularOvertimeHours += overtimeHours;
-        }
-      }
-    }
-    
+
     emp.recordCount += 1;
   });
   

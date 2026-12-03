@@ -1,3 +1,4 @@
+import { getApprovedOvertimeByAttendance } from '../services/approvedOvertimeService.js';
 import express from 'express';
 import multer from 'multer';
 import Papa from 'papaparse';
@@ -101,11 +102,16 @@ router.get('/', async (req, res, next) => {
     const timesheets = await TimesheetLog.find(query)
       .sort(sortObj)
       .skip(skip)
-      .limit(limitNum);
+      .limit(limitNum)
+      .lean();
+    const approvedOvertime = await getApprovedOvertimeByAttendance(timesheets);
     
     res.json({
       success: true,
-      data: timesheets,
+      data: timesheets.map(log => ({
+        ...log,
+        approvedOvertimeHours: approvedOvertime.get(log.odooAttendanceId)?.overtimeHours || 0
+      })),
       pagination: {
         page: pageNum,
         limit: limitNum,
