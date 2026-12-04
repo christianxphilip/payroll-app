@@ -1,7 +1,8 @@
-import { getApprovedOvertimeByAttendance } from '../services/approvedOvertimeService.js';
+import { getApprovedOvertimeByAttendance, getPayableOvertime } from '../services/approvedOvertimeService.js';
 import express from 'express';
 import multer from 'multer';
 import Papa from 'papaparse';
+import Employee from '../models/Employee.js';
 import TimesheetLog from '../models/TimesheetLog.js';
 import Schedule from '../models/Schedule.js';
 import { authenticate } from '../middleware/authMiddleware.js';
@@ -12,6 +13,28 @@ import { parseAttendanceCSV, validateTimesheets } from '../services/attendancePa
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
+
+const addApprovedOvertime = async (logs) => {
+  const approvals = await getApprovedOvertimeByAttendance(logs);
+  const employeeIds = [...new Set([...approvals.values()].map(approval => String(approval.employeeId)))];
+  const employees = employeeIds.length
+    ? await Employee.find({ _id: { $in: employeeIds } }).select('employeeName employmentType').lean()
+    : [];
+  const employeeByName = new Map(employees.map(employee => [employee.employeeName, employee]));
+
+  return logs.map(log => {
+    const employee = employeeByName.get(log.employeeName);
+    const overtime = employee && getPayableOvertime(log, employee, approvals);
+    return {
+      ...log,
+      approvedOvertimeHours: overtime?.filedHours || 0,
+      payableOvertimeHours: overtime?.filedHours ? overtime.overtimeHours : null,
+      payableHoursWithOvertime: overtime?.filedHours
+        ? (log.adjustedHoursWorked || 0) + overtime.additionalHours
+        : null
+    };
+  });
+};
 
 // All routes require authentication
 router.use(authenticate);
@@ -104,14 +127,11 @@ router.get('/', async (req, res, next) => {
       .skip(skip)
       .limit(limitNum)
       .lean();
-    const approvedOvertime = await getApprovedOvertimeByAttendance(timesheets);
+    const data = await addApprovedOvertime(timesheets);
     
     res.json({
       success: true,
-      data: timesheets.map(log => ({
-        ...log,
-        approvedOvertimeHours: approvedOvertime.get(log.odooAttendanceId)?.overtimeHours || 0
-      })),
+      data,
       pagination: {
         page: pageNum,
         limit: limitNum,
@@ -514,9 +534,10 @@ router.put('/:id', async (req, res, next) => {
       overtimeHours: timesheet.overtimeHours
     });
     
+    const [data] = await addApprovedOvertime([timesheet.toObject()]);
     res.json({
       success: true,
-      data: timesheet,
+      data,
       message: 'Timesheet log updated successfully'
     });
   } catch (error) {

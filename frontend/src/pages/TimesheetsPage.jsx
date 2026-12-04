@@ -948,7 +948,7 @@ const TimesheetsPage = () => {
                       {formatHours(timesheet.ndHours)}
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap text-sm text-right" key={`ot-${timesheet._id}-${timesheet.overtimeHours}`}>
-                      {formatHours(timesheet.overtimeHours || 0)}
+                      {formatHours(timesheet.payableOvertimeHours ?? timesheet.overtimeHours ?? 0)}
                       {timesheet.approvedOvertimeHours > 0 && (
                         <div className="text-xs font-medium text-emerald-700">
                           Filed &amp; approved {formatHours(timesheet.approvedOvertimeHours)}
@@ -988,8 +988,13 @@ const TimesheetsPage = () => {
                         }
                         disabled={timesheetEntry?.status === 'submitted'}
                         className="w-full px-1.5 py-1 border border-gray-300 rounded text-sm text-right disabled:bg-gray-100 disabled:cursor-not-allowed"
-                        title="Payable hours (2 decimal places)"
+                        title="Adjusted hours before any additional approved OT"
                       />
+                      {timesheet.payableHoursWithOvertime != null && (
+                        <div className="mt-1 text-right text-xs font-medium text-emerald-700">
+                          Payable with OT {formatHours(timesheet.payableHoursWithOvertime)}
+                        </div>
+                      )}
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap text-center">
                       {timesheet.reviewFlag && (

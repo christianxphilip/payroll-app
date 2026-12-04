@@ -555,7 +555,7 @@ const EmployeeTimesheetPage = () => {
                           else if (canCorrect) openRequestModal(record, field);
                         };
                         const overtime = record?.overtimeRequest;
-                        const canFileOvertime = record?.status === 'Valid' && record.checkOut && record.workedHours >= 0.01 &&
+                        const canFileOvertime = record?.status === 'Valid' && record.checkOut && (record.overtimeFilingLimit ?? record.workedHours) >= 0.01 &&
                           (!overtime || overtime.status === 'Invalid');
                         return (
                           <tr key={record?.id || key} className="border-b border-white align-top hover:bg-amber-50">
@@ -810,7 +810,7 @@ const EmployeeTimesheetPage = () => {
             <label className="block font-semibold">
               Overtime hours
               <input
-                type="number" required min="0.01" max={overtimeModal.record.workedHours.toFixed(2)} step="0.01"
+                type="number" required min="0.01" max={overtimeModal.record.overtimeFilingLimit ?? overtimeModal.record.workedHours} step="0.01"
                 value={overtimeModal.hours}
                 onChange={e => setOvertimeModal(prev => ({ ...prev, hours: e.target.value }))}
                 className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
@@ -820,6 +820,7 @@ const EmployeeTimesheetPage = () => {
               Reason for overtime
               <textarea
                 required rows={3} value={overtimeModal.reason}
+                placeholder="For example, worked through the scheduled break"
                 onChange={e => setOvertimeModal(prev => ({ ...prev, reason: e.target.value }))}
                 className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
               />

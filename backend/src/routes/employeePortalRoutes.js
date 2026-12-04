@@ -52,6 +52,13 @@ const getAllowedAttendanceCutoffs = () => {
 
 const odooPunchDateTime = (value) => new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
 
+// A worked break is inside the punches even if a source deducts breaks from worked hours.
+const overtimeFilingLimit = ({ checkIn, checkOut }) => {
+  if (!checkIn || !checkOut) return 0;
+  const elapsed = odooPunchDateTime(checkOut) - odooPunchDateTime(checkIn);
+  return Math.max(0, Math.floor(elapsed / 36000) / 100);
+};
+
 // Odoo includes punches through 5 AM Manila in the previous operating day.
 const operatingDate = (value) => value
   ? dateString(new Date(odooPunchDateTime(value).getTime() + 3 * 60 * 60 * 1000 - 1))
@@ -315,6 +322,7 @@ router.get('/attendance', async (req, res, next) => {
         status,
         workDate,
         overtimeRequest: overtimeRequest || null,
+        overtimeFilingLimit: overtimeFilingLimit(record),
         overtimeRequestLocked: Boolean(requestLock.lockedThrough && workDate <= requestLock.lockedThrough),
         requestLocked: Boolean(
           requestLock.lockedThrough &&
@@ -700,8 +708,8 @@ router.post('/attendance/overtime', async (req, res, next) => {
     if (correction ? correction.status !== 'Valid' : punch.isInvalid) {
       throw new AppError('Resolve the time-log correction before filing overtime', 400);
     }
-    if (hours > Math.round(punch.workedHours * 100) / 100) {
-      throw new AppError('Overtime hours cannot exceed the logged hours', 400);
+    if (hours > overtimeFilingLimit(punch)) {
+      throw new AppError('Overtime hours cannot exceed the time between punches', 400);
     }
 
     const key = { employeeId: employee._id, odooAttendanceId, requestType: 'OVERTIME' };
