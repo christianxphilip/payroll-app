@@ -4,6 +4,12 @@ import Modal from '../components/Modal';
 
 const odooDate = (value) => (value ? new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`) : null);
 
+const statusLabel = (status) => ({ Valid: 'Approved', Invalid: 'Rejected' })[status] || status;
+const requestTypeLabel = (type) => ({
+  OVERTIME: 'Overtime',
+  MISSING_LOG: 'Missing time log'
+})[type] || 'Time-log correction';
+
 const formatDateTime = (value) => {
   const date = odooDate(value);
   return date
@@ -57,6 +63,7 @@ const defaultScheduleTime = () => {
 const ApprovalsPage = () => {
   const [approvals, setApprovals] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [requestTypeFilter, setRequestTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'For L1 Approval' | 'For L2 Approval' | 'Valid' | 'Invalid'
   const [searchTerm, setSearchTerm] = useState('');
   const [message, setMessage] = useState({ type: '', text: '' });
@@ -107,7 +114,6 @@ const ApprovalsPage = () => {
     try {
       setLoading(true);
       const params = {};
-      if (statusFilter !== 'ALL') params.status = statusFilter;
       if (searchTerm.trim()) params.search = searchTerm.trim();
 
       const res = await employeePortalAPI.getAllApprovals(params);
@@ -176,7 +182,7 @@ const ApprovalsPage = () => {
 
   useEffect(() => {
     fetchApprovals();
-  }, [statusFilter]);
+  }, []);
 
   useEffect(() => {
     fetchRequestLock();
@@ -219,7 +225,7 @@ const ApprovalsPage = () => {
         notes: overrideModal.notes
       });
 
-      showToast('success', `Admin override applied: Record is now ${overrideModal.action === 'FORCE_APPROVE' ? 'Valid' : 'Invalid'}`);
+      showToast('success', `Admin override applied: Record is now ${overrideModal.action === 'FORCE_APPROVE' ? 'Approved' : 'Rejected'}`);
       setOverrideModal(prev => ({ ...prev, isOpen: false }));
       fetchApprovals();
     } catch (err) {
@@ -234,14 +240,14 @@ const ApprovalsPage = () => {
         return (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            Valid
+            {statusLabel(status)}
           </span>
         );
       case 'Invalid':
         return (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 border border-red-200">
             <span className="w-1.5 h-1.5 rounded-full bg-red-500"></span>
-            Invalid
+            {statusLabel(status)}
           </span>
         );
       case 'For L1 Approval':
@@ -267,11 +273,20 @@ const ApprovalsPage = () => {
     }
   };
 
+  const requestsByType = approvals.filter(request => {
+    if (requestTypeFilter === 'ALL') return true;
+    const isOvertime = request.requestType === 'OVERTIME';
+    return requestTypeFilter === 'OVERTIME' ? isOvertime : !isOvertime;
+  });
+  const visibleRequests = statusFilter === 'ALL'
+    ? requestsByType
+    : requestsByType.filter(request => request.status === statusFilter);
+
   // Metrics
-  const l1Count = approvals.filter(a => a.status === 'For L1 Approval').length;
-  const l2Count = approvals.filter(a => a.status === 'For L2 Approval').length;
-  const validCount = approvals.filter(a => a.status === 'Valid').length;
-  const invalidCount = approvals.filter(a => a.status === 'Invalid').length;
+  const l1Count = requestsByType.filter(a => a.status === 'For L1 Approval').length;
+  const l2Count = requestsByType.filter(a => a.status === 'For L2 Approval').length;
+  const validCount = requestsByType.filter(a => a.status === 'Valid').length;
+  const invalidCount = requestsByType.filter(a => a.status === 'Invalid').length;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -518,7 +533,7 @@ const ApprovalsPage = () => {
           }`}
         >
           <div className="text-xs font-semibold uppercase text-gray-500">All Requests</div>
-          <div className="mt-1 text-2xl font-bold text-gray-900">{approvals.length}</div>
+          <div className="mt-1 text-2xl font-bold text-gray-900">{requestsByType.length}</div>
         </div>
         <div
           onClick={() => setStatusFilter('For L1 Approval')}
@@ -544,7 +559,7 @@ const ApprovalsPage = () => {
             statusFilter === 'Valid' ? 'bg-emerald-50 border-emerald-300 ring-2 ring-emerald-500/20' : 'bg-white hover:bg-gray-50'
           }`}
         >
-          <div className="text-xs font-semibold uppercase text-emerald-700">Valid / Approved</div>
+          <div className="text-xs font-semibold uppercase text-emerald-700">Approved</div>
           <div className="mt-1 text-2xl font-bold text-emerald-800">{validCount}</div>
         </div>
         <div
@@ -553,7 +568,7 @@ const ApprovalsPage = () => {
             statusFilter === 'Invalid' ? 'bg-red-50 border-red-300 ring-2 ring-red-500/20' : 'bg-white hover:bg-gray-50'
           }`}
         >
-          <div className="text-xs font-semibold uppercase text-red-700">Invalid / Rejected</div>
+          <div className="text-xs font-semibold uppercase text-red-700">Rejected</div>
           <div className="mt-1 text-2xl font-bold text-red-800">{invalidCount}</div>
         </div>
       </div>
@@ -566,8 +581,8 @@ const ApprovalsPage = () => {
             { id: 'ALL', label: 'All' },
             { id: 'For L1 Approval', label: 'For L1' },
             { id: 'For L2 Approval', label: 'For L2' },
-            { id: 'Valid', label: 'Valid' },
-            { id: 'Invalid', label: 'Invalid' }
+            { id: 'Valid', label: 'Approved' },
+            { id: 'Invalid', label: 'Rejected' }
           ].map(tab => (
             <button
               key={tab.id}
@@ -582,6 +597,19 @@ const ApprovalsPage = () => {
             </button>
           ))}
         </div>
+
+        <label className="flex items-center gap-2 whitespace-nowrap text-xs font-semibold text-gray-700">
+          Request type
+          <select
+            value={requestTypeFilter}
+            onChange={event => setRequestTypeFilter(event.target.value)}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5"
+          >
+            <option value="ALL">All requests</option>
+            <option value="TIME_LOG">Time logs</option>
+            <option value="OVERTIME">Overtime</option>
+          </select>
+        </label>
 
         {/* Search */}
         <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 w-full md:w-72">
@@ -606,7 +634,7 @@ const ApprovalsPage = () => {
         <div className="flex justify-center py-20 bg-white rounded-xl border">
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
         </div>
-      ) : approvals.length === 0 ? (
+      ) : visibleRequests.length === 0 ? (
         <div className="rounded-2xl border bg-white p-12 text-center text-sm text-gray-500">
           No attendance approval requests found for this filter.
         </div>
@@ -624,7 +652,7 @@ const ApprovalsPage = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {approvals.map((app) => {
+              {visibleRequests.map((app) => {
                 const isPending = app.status === 'For L1 Approval' || app.status === 'For L2 Approval';
 
                 return (
@@ -632,6 +660,7 @@ const ApprovalsPage = () => {
                     {/* Employee */}
                     <td className="px-5 py-4 whitespace-nowrap">
                       <div className="font-bold text-gray-900 text-sm">{app.employeeName}</div>
+                      <div className="mt-1 font-medium text-slate-700">{requestTypeLabel(app.requestType)}</div>
                       <div className="text-gray-500">{app.employeeId?.position || 'Employee'}</div>
                       <div className="text-[11px] text-gray-400 mt-0.5">Date: {app.date || '—'}</div>
                     </td>
@@ -710,7 +739,7 @@ const ApprovalsPage = () => {
                         type="button"
                         onClick={() => setOverrideModal({ isOpen: true, approval: app, action: app.status === 'Valid' ? 'FORCE_REJECT' : 'FORCE_APPROVE', notes: '', submitting: false })}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md bg-purple-50 text-purple-700 border border-purple-200 hover:bg-purple-100"
-                        title="Administrator Override allows forcing Valid or Invalid regardless of current stage"
+                        title="Override the request at its current stage"
                       >
                         <svg className="w-3.5 h-3.5 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
@@ -794,11 +823,11 @@ const ApprovalsPage = () => {
         {overrideModal.approval && (
           <div className="space-y-4 text-sm">
             <div className="rounded-lg bg-purple-50 border border-purple-200 p-3 text-xs text-purple-900">
-              <strong>Admin Authority Notice:</strong> Overriding bypasses normal L1 and L2 approval rules and immediately marks the punch status as either <strong>Valid</strong> or <strong>Invalid</strong>.
+              An administrator override immediately approves or rejects the request.
             </div>
 
             <p className="text-gray-700">
-              Target Employee: <strong>{overrideModal.approval.employeeName}</strong> (Current Status: <span className="font-semibold">{overrideModal.approval.status}</span>)
+              Target Employee: <strong>{overrideModal.approval.employeeName}</strong> (Current Status: <span className="font-semibold">{statusLabel(overrideModal.approval.status)}</span>)
             </p>
 
             <div>
@@ -815,7 +844,7 @@ const ApprovalsPage = () => {
                       : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-700'
                   }`}
                 >
-                  <div className="text-emerald-700">Force Approve (Valid)</div>
+                  <div className="text-emerald-700">Force Approve</div>
                   <div className="text-[11px] font-normal text-gray-500 mt-0.5">Directly approves &amp; marks punch valid</div>
                 </button>
                 <button
@@ -827,7 +856,7 @@ const ApprovalsPage = () => {
                       : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-700'
                   }`}
                 >
-                  <div className="text-red-700">Force Reject (Invalid)</div>
+                  <div className="text-red-700">Force Reject</div>
                   <div className="text-[11px] font-normal text-gray-500 mt-0.5">Directly rejects &amp; marks punch invalid</div>
                 </button>
               </div>
@@ -863,7 +892,7 @@ const ApprovalsPage = () => {
                   overrideModal.action === 'FORCE_APPROVE' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
                 }`}
               >
-                {overrideModal.submitting ? 'Overriding…' : `Confirm Override (${overrideModal.action === 'FORCE_APPROVE' ? 'Valid' : 'Invalid'})`}
+                {overrideModal.submitting ? 'Overriding…' : `Confirm Override (${overrideModal.action === 'FORCE_APPROVE' ? 'Approved' : 'Rejected'})`}
               </button>
             </div>
           </div>

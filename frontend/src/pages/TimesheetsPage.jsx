@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { timesheetAPI, timesheetEntryAPI, employeeAPI, scheduleAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import Modal from '../components/Modal';
 import { formatDate, formatTime, formatHours } from '../utils/formatters';
 import LoadingSkeleton from '../components/LoadingSkeleton';
@@ -10,6 +11,8 @@ import ResponsiveTableWrapper from '../components/ResponsiveTableWrapper';
 const TimesheetsPage = () => {
   const { timesheetId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const [fetchingOdoo, setFetchingOdoo] = useState(false);
   const [timesheetEntry, setTimesheetEntry] = useState(null);
   const [timesheets, setTimesheets] = useState([]);
   const [employees, setEmployees] = useState([]);
@@ -471,6 +474,19 @@ const TimesheetsPage = () => {
     }
   };
 
+  const handleFetchOdoo = async () => {
+    setFetchingOdoo(true);
+    try {
+      const response = await timesheetEntryAPI.fetchOdoo(timesheetId);
+      await Promise.all([fetchTimesheets(), fetchTimesheetEntry()]);
+      showMessage('success', response.message);
+    } catch (error) {
+      showMessage('error', error.response?.data?.error || 'Failed to fetch Odoo attendance');
+    } finally {
+      setFetchingOdoo(false);
+    }
+  };
+
   const handleSubmitTimesheet = async () => {
     try {
       // Get timesheet entry details for date range
@@ -624,15 +640,26 @@ const TimesheetsPage = () => {
                   </div>
                 )}
               </button>
+              {user?.role === 'admin' && timesheetEntry.status === 'draft' && (
+                <button
+                  type="button"
+                  onClick={handleFetchOdoo}
+                  disabled={fetchingOdoo}
+                  className="min-h-[44px] rounded-lg border border-blue-300 px-4 py-2.5 font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                >
+                  {fetchingOdoo ? 'Fetching from Odoo…' : 'Fetch from Odoo'}
+                </button>
+              )}
               <button
                 onClick={handleSubmitTimesheet}
                 className="flex-1 sm:flex-none bg-green-600 text-white px-4 py-2.5 rounded-lg hover:bg-green-700 flex items-center justify-center gap-2 disabled:bg-gray-400 min-h-[44px]"
-                disabled={timesheetEntry?.status === 'submitted'}
+                disabled={fetchingOdoo || timesheetEntry?.status === 'submitted'}
               >
                 Submit
               </button>
               <button
                 onClick={handleDeleteTimesheetEntry}
+                disabled={fetchingOdoo}
                 className="bg-red-600 text-white px-3 py-2.5 rounded-lg hover:bg-red-700 flex items-center justify-center gap-1 min-h-[44px]"
                 title="Delete Timesheet Entry"
               >

@@ -129,12 +129,12 @@ const odooDateTime = (date, boundary = 'start') => {
 const EMPLOYEE_BATCH_SIZE = 20;
 const ATTENDANCE_PAGE_SIZE = 200;
 
-export const getAttendanceByEmployee = async ({ odooEmployeeIds, startDate, endDate }) => {
+export const getAttendanceByEmployee = async ({ odooEmployeeIds, startDate, endDate, fresh = false }) => {
   const ids = [...new Set(odooEmployeeIds.map(Number))];
   const attendanceByEmployee = new Map();
   const uncached = [];
   for (const odooEmployeeId of ids) {
-    const cached = await getCachedAttendance({ odooEmployeeId, startDate, endDate });
+    const cached = fresh ? null : await getCachedAttendance({ odooEmployeeId, startDate, endDate });
     if (cached) attendanceByEmployee.set(odooEmployeeId, cached);
     else uncached.push(odooEmployeeId);
   }

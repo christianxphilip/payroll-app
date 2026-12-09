@@ -13,6 +13,89 @@ const router = express.Router();
 // All routes require authentication
 router.use(authenticate);
 
+const fetchOdooSource = async (startDate, endDate, fresh = false) => {
+  const [employees, unlinkedEmployeesCount] = await Promise.all([
+    Employee.find({
+      status: { $ne: 'RESIGNED' },
+      odooEmployeeId: { $ne: null }
+    }).select('employeeName odooEmployeeId').lean(),
+    Employee.countDocuments({
+      status: { $ne: 'RESIGNED' },
+      odooEmployeeId: null
+    })
+  ]);
+  const attendanceByEmployee = await getAttendanceByEmployee({
+    odooEmployeeIds: employees.map(employee => employee.odooEmployeeId),
+    startDate, endDate, fresh
+  });
+  return { employees, attendanceByEmployee, unlinkedEmployeesCount };
+};
+
+const parseOdooPunch = (value) => value
+  ? new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z')
+  : null;
+
+const importOdooLogs = async (timesheet, source, { currentEntryOnly = false } = {}) => {
+  const summary = {
+    generatedLogsCount: 0, refreshedLogsCount: 0, skippedLogsCount: 0,
+    unlinkedEmployeesCount: source.unlinkedEmployeesCount
+  };
+  for (const employee of source.employees) {
+    const attendance = source.attendanceByEmployee.get(Number(employee.odooEmployeeId)) || [];
+    for (const record of attendance) {
+      const timeIn = parseOdooPunch(record.checkIn);
+      const timeOut = parseOdooPunch(record.checkOut);
+      if (!timeIn || !Number.isFinite(timeIn.getTime())) {
+        summary.skippedLogsCount++;
+        continue;
+      }
+      const existing = await TimesheetLog.findOne({ odooAttendanceId: record.id });
+      if (existing && (existing.source !== 'ODOO' || existing.isSubmitted ||
+          (currentEntryOnly && String(existing.timesheetId) !== String(timesheet._id)))) {
+        summary.skippedLogsCount++;
+        continue;
+      }
+      const invalid = Boolean(record.isInvalid);
+      if (currentEntryOnly && existing &&
+          existing.timeIn?.getTime() === timeIn.getTime() &&
+          existing.timeOut?.getTime() === timeOut?.getTime() &&
+          Boolean(existing.odooInvalid) === invalid) {
+        continue;
+      }
+
+      const manilaDate = new Date(timeIn.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const timesheetData = {
+        timesheetId: timesheet._id, employeeName: employee.employeeName,
+        date: new Date(`${manilaDate}T00:00:00.000Z`), timeIn, timeOut
+      };
+      const calculated = await calculateTimesheetFields(timesheetData);
+      const fields = {
+        ...calculated,
+        date: timesheetData.date, timeIn, timeOut, odooInvalid: invalid,
+        reviewFlag: Boolean(calculated.reviewFlag || invalid || !timeOut),
+        reviewNotes: invalid || !timeOut ? 'Imported from Odoo with an invalid or incomplete attendance log.' : ''
+      };
+      if (existing) {
+        const updated = await TimesheetLog.updateOne(
+          { _id: existing._id, isSubmitted: { $ne: true } }, { $set: fields }
+        );
+        summary.refreshedLogsCount += updated.matchedCount;
+      } else {
+        try {
+          await TimesheetLog.create({
+            ...timesheetData, ...fields, source: 'ODOO', odooAttendanceId: record.id, isSubmitted: false
+          });
+          summary.generatedLogsCount++;
+        } catch (error) {
+          if (error.code !== 11000 || !error.keyPattern?.odooAttendanceId) throw error;
+          summary.skippedLogsCount++;
+        }
+      }
+    }
+  }
+  return summary;
+};
+
 // GET /api/timesheet-entries - Get all timesheet entries (with pagination and sorting)
 router.get('/', async (req, res, next) => {
   try {
@@ -110,26 +193,7 @@ router.post('/', async (req, res, next) => {
       throw new AppError('Only administrators can import attendance from Odoo', 403);
     }
     
-    let employees = [];
-    let attendanceByEmployee = new Map();
-    let unlinkedEmployeesCount = 0;
-
-    if (generateFromOdoo) {
-      employees = await Employee.find({
-        status: { $ne: 'RESIGNED' },
-        odooEmployeeId: { $ne: null }
-      }).select('employeeName odooEmployeeId').lean();
-      unlinkedEmployeesCount = await Employee.countDocuments({
-        status: { $ne: 'RESIGNED' },
-        $or: [{ odooEmployeeId: null }, { odooEmployeeId: { $exists: false } }]
-      });
-
-      attendanceByEmployee = await getAttendanceByEmployee({
-        odooEmployeeIds: employees.map(employee => employee.odooEmployeeId),
-        startDate,
-        endDate
-      });
-    }
+    const source = generateFromOdoo ? await fetchOdooSource(startDate, endDate) : null;
 
     const timesheet = await Timesheet.create({
       name,
@@ -138,66 +202,11 @@ router.post('/', async (req, res, next) => {
       notes: notes || ''
     });
 
-    let generatedLogsCount = 0;
-    let skippedLogsCount = 0;
-    let refreshedLogsCount = 0;
-
-    if (generateFromOdoo) {
-      for (const employee of employees) {
-        const attendance = attendanceByEmployee.get(Number(employee.odooEmployeeId)) || [];
-        for (const record of attendance) {
-          const timeIn = record.checkIn
-            ? new Date(String(record.checkIn).includes('T') ? record.checkIn : `${String(record.checkIn).replace(' ', 'T')}Z`)
-            : null;
-          const timeOut = record.checkOut
-            ? new Date(String(record.checkOut).includes('T') ? record.checkOut : `${String(record.checkOut).replace(' ', 'T')}Z`)
-            : null;
-          if (!timeIn) {
-            skippedLogsCount += 1;
-            continue;
-          }
-
-          const manilaDate = new Date(timeIn.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
-          const timesheetData = {
-            timesheetId: timesheet._id,
-            employeeName: employee.employeeName,
-            // Schedule dates are stored as UTC calendar dates. Keep the Manila
-            // work-date label but store it at UTC midnight for reliable lookup.
-            date: new Date(`${manilaDate}T00:00:00.000Z`),
-            timeIn,
-            timeOut
-          };
-          const calculatedFields = await calculateTimesheetFields(timesheetData);
-          const existingLog = await TimesheetLog.findOne({ odooAttendanceId: record.id });
-          if (existingLog) {
-            if (existingLog.source === 'ODOO') {
-              existingLog.date = timesheetData.date;
-              Object.assign(existingLog, calculatedFields, {
-                odooInvalid: record.isInvalid,
-                reviewFlag: Boolean(calculatedFields.reviewFlag || record.isInvalid || !timeOut),
-                reviewNotes: record.isInvalid || !timeOut ? 'Imported from Odoo with an invalid or incomplete attendance log.' : ''
-              });
-              await existingLog.save();
-              refreshedLogsCount += 1;
-            } else {
-              skippedLogsCount += 1;
-            }
-            continue;
-          }
-          await TimesheetLog.create({
-            ...timesheetData,
-            ...calculatedFields,
-            source: 'ODOO',
-            odooAttendanceId: record.id,
-            odooInvalid: record.isInvalid,
-            reviewFlag: Boolean(calculatedFields.reviewFlag || record.isInvalid || !timeOut),
-            reviewNotes: record.isInvalid || !timeOut ? 'Imported from Odoo with an invalid or incomplete attendance log.' : '',
-            isSubmitted: false
-          });
-          generatedLogsCount += 1;
-        }
-      }
-    }
+    const summary = source
+      ? await importOdooLogs(timesheet, source)
+      : { generatedLogsCount: 0, refreshedLogsCount: 0, skippedLogsCount: 0, unlinkedEmployeesCount: 0 };
+    let { generatedLogsCount } = summary;
+    const { refreshedLogsCount, skippedLogsCount, unlinkedEmployeesCount } = summary;
 
     if (generateFromSchedules) {
       // Find all active schedules in a slightly wider query range to cover timezone shifts
@@ -306,6 +315,30 @@ router.post('/', async (req, res, next) => {
         : generateFromSchedules
           ? `Timesheet entry created successfully with ${generatedLogsCount} logs generated from schedules.`
           : 'Timesheet entry created successfully.'
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/:id/fetch-odoo', async (req, res, next) => {
+  try {
+    if (req.user.role !== 'admin') throw new AppError('Only administrators can fetch Odoo attendance', 403);
+    const timesheet = await Timesheet.findById(req.params.id);
+    if (!timesheet) throw new AppError('Timesheet not found', 404);
+    if (timesheet.isSubmitted || timesheet.status !== 'draft') {
+      throw new AppError('Odoo attendance can only be fetched into a draft timesheet', 409);
+    }
+    const startDate = timesheet.startDate.toISOString().slice(0, 10);
+    const endDate = timesheet.endDate.toISOString().slice(0, 10);
+    const source = await fetchOdooSource(startDate, endDate, true);
+    const stillDraft = await Timesheet.exists({ _id: timesheet._id, status: 'draft', isSubmitted: { $ne: true } });
+    if (!stillDraft) throw new AppError('This timesheet is no longer a draft', 409);
+    const importSummary = await importOdooLogs(timesheet, source, { currentEntryOnly: true });
+    const { generatedLogsCount, refreshedLogsCount, skippedLogsCount } = importSummary;
+    res.json({
+      success: true, importSummary,
+      message: `Odoo fetch complete. Added ${generatedLogsCount}, refreshed ${refreshedLogsCount}, skipped ${skippedLogsCount}.`
     });
   } catch (error) {
     next(error);

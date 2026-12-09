@@ -134,6 +134,7 @@ export const timesheetEntryAPI = {
   getAll: (filters = {}) => api.get('/timesheet-entries', { params: filters }),
   getById: (id) => api.get(`/timesheet-entries/${id}`),
   create: (data) => api.post('/timesheet-entries', data),
+  fetchOdoo: (id) => api.post(`/timesheet-entries/${id}/fetch-odoo`),
   update: (id, data) => api.put(`/timesheet-entries/${id}`, data),
   delete: (id, force = false) => api.delete(`/timesheet-entries/${id}`, { params: { force } }),
   submit: (id) => api.post(`/timesheet-entries/${id}/submit`),
