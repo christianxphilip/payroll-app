@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { payRunAPI, employeeAPI } from '../services/api';
+import { payRunAPI, employeeAPI, payrollAdjustmentAPI } from '../services/api';
 import { formatHours } from '../utils/formatters';
 import Modal from '../components/Modal';
 import ResponsiveTableWrapper from '../components/ResponsiveTableWrapper';
@@ -26,6 +26,33 @@ const PayRunDetailPage = () => {
   const [sort, setSort] = useState({ field: 'employeeName', direction: 'asc' });
   const [sendingEmailId, setSendingEmailId] = useState(null);
   const [payrollAdjustmentEmployee, setPayrollAdjustmentEmployee] = useState(null);
+
+  const [lateApprovals, setLateApprovals] = useState([]);
+  const [lateApproval, setLateApproval] = useState(null);
+  const [lateApprovalsError, setLateApprovalsError] = useState('');
+  const [checkingLateApprovals, setCheckingLateApprovals] = useState(false);
+  const [checkedLateApprovals, setCheckedLateApprovals] = useState(false);
+
+  const checkLateApprovals = async () => {
+    setCheckingLateApprovals(true);
+    setLateApprovalsError('');
+    setLateApprovals([]);
+    try {
+      const response = await payrollAdjustmentAPI.getLateApprovals(payRunId);
+      setLateApprovals(response.data || []);
+    } catch (error) {
+      setLateApprovalsError(error.response?.data?.error || 'Could not check late approvals.');
+    } finally {
+      setCheckedLateApprovals(true);
+      setCheckingLateApprovals(false);
+    }
+  };
+
+  useEffect(() => {
+    setCheckedLateApprovals(false);
+    setLateApprovals([]);
+    setLateApprovalsError('');
+  }, [payRunId]);
 
   useEffect(() => {
     const load = async () => {
@@ -273,6 +300,14 @@ const PayRunDetailPage = () => {
           {payRun.status === 'DRAFT' && (
             <>
               <button
+                type="button"
+                onClick={checkLateApprovals}
+                disabled={checkingLateApprovals}
+                className="min-h-[40px] rounded-lg border border-indigo-300 px-4 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+              >
+                {checkingLateApprovals ? 'Checking late approvals…' : 'Check late approvals'}
+              </button>
+              <button
                 onClick={handleRecalculate}
                 className="flex-1 sm:flex-none px-4 py-2 text-sm bg-orange-600 text-white rounded-lg hover:bg-orange-700 font-medium min-h-[40px]"
               >
@@ -282,6 +317,8 @@ const PayRunDetailPage = () => {
                 type="button"
                 onClick={async () => {
                   try {
+                    const unresolved = lateApprovals.filter(request => !request.originalIsOpen).length;
+                    if (unresolved && !confirm(`${unresolved} late approval(s) still need review. Approve this pay run now?`)) return;
                     const res = await payRunAPI.updateStatus(
                       payRunId,
                       'APPROVED'
@@ -410,6 +447,48 @@ const PayRunDetailPage = () => {
           )}
         </div>
       </div>
+
+      {payRun.status === 'DRAFT' && (checkedLateApprovals || checkingLateApprovals) && (
+        <section aria-labelledby="late-approvals-heading" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+          <h2 id="late-approvals-heading" className="font-semibold text-gray-900">Late approvals</h2>
+          {lateApprovalsError && <p role="alert" className="mt-2 text-sm text-red-700">{lateApprovalsError}</p>}
+          {!checkingLateApprovals && !lateApprovalsError && lateApprovals.length === 0 && (
+            <p role="status" className="mt-2 text-sm text-gray-700">No late approvals to review.</p>
+          )}
+          <ul className="mt-2 divide-y divide-amber-200">
+            {lateApprovals.map(request => (
+              <li key={request.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <div>
+                  <div className="font-medium">{request.employeeName} · {request.originalWorkDate}</div>
+                  <div className="text-gray-700">
+                    {request.type === 'PRIOR_PERIOD_OT'
+                      ? `Overtime · ${formatHours(request.overtimeHours)} h to review`
+                      : 'Attendance correction'}
+                  </div>
+                </div>
+                {request.originalIsOpen ? (
+                  <button type="button" className="font-medium text-indigo-700 hover:underline" onClick={() => navigate(`/payroll/pay-runs/${request.sourcePayRunId}`)}>
+                    Open original pay run
+                  </button>
+                ) : request.canReview ? (
+                  <button
+                    type="button"
+                    className="rounded bg-white px-3 py-1.5 font-medium text-indigo-700 hover:bg-indigo-50"
+                    onClick={() => {
+                      setLateApproval(request);
+                      setPayrollAdjustmentEmployee(employees.find(employee => employee._id === request.entryId));
+                    }}
+                  >
+                    Review and add
+                  </button>
+                ) : (
+                  <span className="text-gray-700">Original payroll log needs review</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {message.text && (
         <div
@@ -792,6 +871,7 @@ const PayRunDetailPage = () => {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
+                              setLateApproval(null);
                               setPayrollAdjustmentEmployee(emp);
                             }}
                             className="w-24 px-3 py-1.5 text-xs text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg"
@@ -838,14 +918,25 @@ const PayRunDetailPage = () => {
 
       <PayrollAdjustmentModal
         isOpen={!!payrollAdjustmentEmployee}
-        onClose={() => setPayrollAdjustmentEmployee(null)}
+        onClose={() => {
+          setPayrollAdjustmentEmployee(null);
+          setLateApproval(null);
+        }}
+        lateApproval={lateApproval}
         payRun={payRun}
         employee={payrollAdjustmentEmployee}
-        onUpdated={(updated) => {
+        onUpdated={(updated, added) => {
           if (!updated) return;
           setPayrollAdjustmentEmployee(updated);
           setEmployees((current) => current.map((item) => item._id === updated._id ? updated : item));
           setMessage({ type: 'success', text: 'Prior-period pay updated.' });
+          if (added?.approvalReference) {
+            setLateApprovals(current => current.filter(request => request.approvalReference !== added.approvalReference));
+            if (lateApproval) {
+              setLateApproval(null);
+              setPayrollAdjustmentEmployee(null);
+            }
+          }
         }}
       />
 

@@ -1,3 +1,4 @@
+import { listLatePayrollApprovals } from '../services/latePayrollApprovalsService.js';
 import express from 'express';
 import { authenticate, authorize } from '../middleware/authMiddleware.js';
 import { AppError } from '../middleware/errorHandler.js';
@@ -17,6 +18,17 @@ import {
 const router = express.Router();
 router.use(authenticate);
 router.use(authorize(['admin']));
+
+router.get('/pay-runs/:payRunId/late-approvals', async (req, res, next) => {
+  try {
+    const payRun = await PayRun.findById(req.params.payRunId).lean();
+    if (!payRun) throw new AppError('Pay run not found', 404);
+    const data = payRun.status === 'DRAFT' ? await listLatePayrollApprovals(payRun) : [];
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
 
 router.get('/pay-runs/:payRunId/employees/:entryId/sources', async (req, res, next) => {
   try {
@@ -116,6 +128,14 @@ router.post('/pay-runs/:payRunId/employees/:entryId', async (req, res, next) => 
     }
     if (type === 'PRIOR_PERIOD_OT' && (!sourcePayRunId || !sourceTimesheetId || !sourceTimeLogId)) {
       throw new AppError('Source pay run, timesheet, and attendance log are required for prior-period OT', 400);
+    }
+    if (typeof approvalReference === 'string' && approvalReference.startsWith('Attendance approval ')) {
+      const duplicate = await PayrollAdjustment.exists({
+        employeeId: entry.employeeId,
+        approvalReference,
+        status: { $ne: 'CANCELLED' }
+      });
+      if (duplicate) throw new AppError('This attendance approval is already included in a payroll adjustment', 409);
     }
     let sourceLog = null;
     if (sourceTimeLogId) {

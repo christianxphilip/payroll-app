@@ -205,6 +205,8 @@ export const thirteenthMonthAPI = {
 };
 
 export const payrollAdjustmentAPI = {
+  getLateApprovals: (payRunId) =>
+    api.get(`/payroll-adjustments/pay-runs/${payRunId}/late-approvals`),
   getForEmployee: (payRunId, entryId) =>
     api.get(`/payroll-adjustments/pay-runs/${payRunId}/employees/${entryId}`),
   getSources: (payRunId, entryId) =>

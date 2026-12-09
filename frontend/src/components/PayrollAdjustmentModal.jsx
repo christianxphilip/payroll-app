@@ -65,7 +65,7 @@ const calculateNightHours = (timeIn, timeOut) => {
   return total;
 };
 
-const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated }) => {
+const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, lateApproval }) => {
   const [form, setForm] = useState(emptyForm);
   const [items, setItems] = useState([]);
   const [sources, setSources] = useState({ payRuns: [], timesheets: [], logs: [] });
@@ -75,7 +75,27 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated }
 
   useEffect(() => {
     if (!isOpen || !employee || !payRun) return;
-    setForm(emptyForm);
+    if (lateApproval) {
+      const {
+        type, correctionType, sourceTimesheetId, sourcePayRunId, sourceTimeLogId,
+        originalWorkDate, correctedTimeIn, correctedTimeOut, breakMinutes, overtimeHours,
+        holidayType, approvedBy, approvedAt, approvalReference, reason
+      } = lateApproval;
+      setForm({
+        ...emptyForm,
+        type, correctionType, sourcePayRunId, originalWorkDate, holidayType,
+        approvedBy, approvedAt, approvalReference,
+        sourceTimesheetId: sourceTimesheetId || '',
+        sourceTimeLogId: sourceTimeLogId || '',
+        correctedTimeIn: localDateTimeValue(correctedTimeIn),
+        correctedTimeOut: localDateTimeValue(correctedTimeOut),
+        breakMinutes: String(breakMinutes),
+        overtimeHours: type === 'PRIOR_PERIOD_OT' ? overtimeHours.toFixed(2) : '',
+        reason: reason || 'Approved attendance request'
+      });
+    } else {
+      setForm(emptyForm);
+    }
     setError('');
     setLoading(true);
     Promise.all([
@@ -88,7 +108,7 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated }
       })
       .catch((err) => setError(err.response?.data?.error || 'Failed to load prior-period adjustments'))
       .finally(() => setLoading(false));
-  }, [isOpen, employee?._id, payRun?._id]);
+  }, [isOpen, employee?._id, payRun?._id, lateApproval]);
 
   const setField = (field, value) => setForm((current) => ({ ...current, [field]: value }));
 
@@ -182,7 +202,7 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated }
       const res = await payrollAdjustmentAPI.create(payRun._id, employee._id, payload);
       setItems((current) => [...current, res.data || res]);
       setForm(emptyForm);
-      onUpdated?.(res.employee);
+      onUpdated?.(res.employee, res.data);
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to add prior-period adjustment');
     } finally {
@@ -246,6 +266,12 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated }
             </select>
           </label>
         </div>
+
+        {lateApproval && selectedLog && (
+          <p className="text-sm text-gray-700">
+            Original payroll log recorded {Number(selectedLog.adjustedHoursWorked || 0).toFixed(2)} payable hours.
+          </p>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {form.type === 'ATTENDANCE_CORRECTION' && (
@@ -314,7 +340,7 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated }
             <input type="date" required value={form.approvedAt} onChange={(e) => setField('approvedAt', e.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm" />
           </label>
           <label className="text-xs font-medium text-gray-700">Approval reference
-            <input type="text" value={form.approvalReference} onChange={(e) => setField('approvalReference', e.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="Form, email, or ticket" />
+            <input type="text" value={form.approvalReference} readOnly={Boolean(lateApproval)} onChange={(e) => setField('approvalReference', e.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="Form, email, or ticket" />
           </label>
         </div>
 
