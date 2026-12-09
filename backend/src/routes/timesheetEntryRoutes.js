@@ -4,7 +4,7 @@ import TimesheetLog from '../models/TimesheetLog.js';
 import Schedule from '../models/Schedule.js';
 import Employee from '../models/Employee.js';
 import { calculateTimesheetFields } from '../services/calculationService.js';
-import { getEmployeeAttendance } from '../services/odooAttendanceService.js';
+import { getAttendanceByEmployee } from '../services/odooAttendanceService.js';
 import { authenticate } from '../middleware/authMiddleware.js';
 import { AppError } from '../middleware/errorHandler.js';
 
@@ -110,6 +110,27 @@ router.post('/', async (req, res, next) => {
       throw new AppError('Only administrators can import attendance from Odoo', 403);
     }
     
+    let employees = [];
+    let attendanceByEmployee = new Map();
+    let unlinkedEmployeesCount = 0;
+
+    if (generateFromOdoo) {
+      employees = await Employee.find({
+        status: { $ne: 'RESIGNED' },
+        odooEmployeeId: { $ne: null }
+      }).select('employeeName odooEmployeeId').lean();
+      unlinkedEmployeesCount = await Employee.countDocuments({
+        status: { $ne: 'RESIGNED' },
+        $or: [{ odooEmployeeId: null }, { odooEmployeeId: { $exists: false } }]
+      });
+
+      attendanceByEmployee = await getAttendanceByEmployee({
+        odooEmployeeIds: employees.map(employee => employee.odooEmployeeId),
+        startDate,
+        endDate
+      });
+    }
+
     const timesheet = await Timesheet.create({
       name,
       startDate: new Date(startDate),
@@ -120,35 +141,10 @@ router.post('/', async (req, res, next) => {
     let generatedLogsCount = 0;
     let skippedLogsCount = 0;
     let refreshedLogsCount = 0;
-    let unlinkedEmployeesCount = 0;
 
     if (generateFromOdoo) {
-      const employees = await Employee.find({
-        status: { $ne: 'RESIGNED' },
-        odooEmployeeId: { $ne: null }
-      }).select('employeeName odooEmployeeId').lean();
-      unlinkedEmployeesCount = await Employee.countDocuments({
-        status: { $ne: 'RESIGNED' },
-        $or: [{ odooEmployeeId: null }, { odooEmployeeId: { $exists: false } }]
-      });
-
-      // Use small batches to avoid overwhelming Odoo while still keeping the
-      // admin import responsive. Each employee range benefits from Redis cache.
-      const attendanceByEmployee = [];
-      for (let index = 0; index < employees.length; index += 5) {
-        const batch = employees.slice(index, index + 5);
-        const results = await Promise.all(batch.map(async employee => ({
-          employee,
-          attendance: await getEmployeeAttendance({
-            odooEmployeeId: employee.odooEmployeeId,
-            startDate,
-            endDate
-          })
-        })));
-        attendanceByEmployee.push(...results);
-      }
-
-      for (const { employee, attendance } of attendanceByEmployee) {
+      for (const employee of employees) {
+        const attendance = attendanceByEmployee.get(Number(employee.odooEmployeeId)) || [];
         for (const record of attendance) {
           const timeIn = record.checkIn
             ? new Date(String(record.checkIn).includes('T') ? record.checkIn : `${String(record.checkIn).replace(' ', 'T')}Z`)

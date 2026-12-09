@@ -1,8 +1,7 @@
 import { createClient } from 'redis';
 
-// v2 uses the operational attendance-day window (10:00 AM to 5:00 AM
-// the following day) instead of calendar-midnight boundaries.
-const CACHE_NAMESPACE = 'odoo-attendance:v2';
+// v3 discards older results that may have been truncated by the attendance limit.
+const CACHE_NAMESPACE = 'odoo-attendance:v3';
 const DEFAULT_TTL_SECONDS = 60 * 60;
 
 let clientPromise = null;
