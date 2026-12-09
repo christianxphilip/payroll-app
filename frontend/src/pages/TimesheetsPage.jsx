@@ -855,7 +855,7 @@ const TimesheetsPage = () => {
                   </button>
                 </th>
                 <th className="px-2 py-3 text-left text-xs font-medium text-gray-500 uppercase w-20">
-                  <button onClick={() => handleSort('adjustedHoursWorked')} className="hover:text-gray-700" title="Final payable hours (editable)">
+                  <button onClick={() => handleSort('adjustedHoursWorked')} className="hover:text-gray-700" title="Adjusted payable hours including approved overtime">
                     Adjusted<br/><span className="text-[10px] font-normal normal-case">(payable)</span>{getSortIcon('adjustedHoursWorked')}
                   </button>
                 </th>
@@ -975,26 +975,33 @@ const TimesheetsPage = () => {
                       {formatHours(timesheet.scheduledHours)}
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap text-sm">
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={(timesheet.adjustedHoursWorked || 0).toFixed(2)}
-                        onChange={(e) =>
-                          handleInlineEdit(
-                            timesheet._id,
-                            'adjustedHoursWorked',
-                            parseFloat(e.target.value)
-                          )
-                        }
-                        disabled={timesheetEntry?.status === 'submitted'}
-                        className="w-full px-1.5 py-1 border border-gray-300 rounded text-sm text-right disabled:bg-gray-100 disabled:cursor-not-allowed"
-                        title="Adjusted hours before any additional approved OT"
-                      />
                       {timesheet.payableHoursWithOvertime != null && (
-                        <div className="mt-1 text-right text-xs font-medium text-emerald-700">
-                          Payable with OT {formatHours(timesheet.payableHoursWithOvertime)}
-                        </div>
+                        <output
+                          aria-label="Adjusted payable hours including approved overtime"
+                          className="block rounded border border-gray-300 bg-gray-50 px-1.5 py-1 text-right font-semibold"
+                        >
+                          {formatHours(timesheet.payableHoursWithOvertime)}
+                        </output>
                       )}
+                      <label className={timesheet.payableHoursWithOvertime != null ? 'mt-1 block text-xs text-gray-600' : 'block'}>
+                        <span className={timesheet.payableHoursWithOvertime == null ? 'sr-only' : 'block text-right'}>
+                          {timesheet.payableHoursWithOvertime == null ? 'Adjusted payable hours' : 'Before additional OT'}
+                        </span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={(timesheet.adjustedHoursWorked || 0).toFixed(2)}
+                          onChange={(e) =>
+                            handleInlineEdit(
+                              timesheet._id,
+                              'adjustedHoursWorked',
+                              parseFloat(e.target.value)
+                            )
+                          }
+                          disabled={timesheetEntry?.status === 'submitted'}
+                          className="w-full rounded border border-gray-300 px-1.5 py-1 text-right text-sm disabled:cursor-not-allowed disabled:bg-gray-100"
+                        />
+                      </label>
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap text-center">
                       {timesheet.reviewFlag && (
