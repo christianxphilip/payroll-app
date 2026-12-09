@@ -5,11 +5,9 @@ import Modal from '../components/Modal';
 const odooDate = (value) => (value ? new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`) : null);
 
 const creditLabels = {
-  CREDITED: 'Credited',
   INCLUDED: 'Added to pay run',
   QUEUED: 'Queued for payroll',
   ORIGINAL_PAY: 'Included in original pay',
-  NOT_CREDITED: 'Not credited',
   NO_ADDITIONAL_HOURS: 'No additional hours',
   REVIEWED_NO_PAY: 'Reviewed · no pay due'
 };
@@ -658,12 +656,24 @@ const ApprovalsPage = () => {
                 <th className="px-4 py-3.5">Request &amp; Reason</th>
                 <th className="px-4 py-3.5">Approver Assigned</th>
                 <th className="px-4 py-3.5">Status</th>
+                <th scope="col" className="whitespace-nowrap px-4 py-3.5">Payroll credit</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {visibleRequests.map((app) => {
                 const isPending = app.status === 'For L1 Approval' || app.status === 'For L2 Approval';
+                const isCredited = app.creditStatus === 'CREDITED';
+                const creditDetails = creditLabels[app.creditStatus];
+                const creditBadge = (
+                  <span className={`inline-flex rounded-full border px-2.5 py-1 font-semibold ${
+                    isCredited
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-slate-200 bg-slate-50 text-slate-700'
+                  }`}>
+                    {isCredited ? 'Credited' : 'Not credited'}
+                  </span>
+                );
 
                 return (
                   <tr key={app._id} className="hover:bg-gray-50/80 transition-colors">
@@ -695,7 +705,7 @@ const ApprovalsPage = () => {
                       ) : (
                         <div className="text-gray-400 italic">No time change specified</div>
                       )}
-                      <div className="text-gray-600 italic mt-1 max-w-xs truncate" title={app.reason}>
+                      <div className="mt-1 max-w-sm whitespace-pre-wrap break-words italic text-gray-600">
                         "{app.reason || 'Correction requested'}"
                       </div>
                       {app.rejectionReason && (
@@ -720,15 +730,15 @@ const ApprovalsPage = () => {
                     {/* Status badge */}
                     <td className="px-4 py-4 whitespace-nowrap">
                       {renderStatusBadge(app.status)}
-                      {creditLabels[app.creditStatus] && (
-                        <div className={`mt-1 text-xs font-medium ${app.creditStatus === 'CREDITED' ? 'text-emerald-700' : 'text-slate-600'}`}>
-                          {app.creditPayRunId ? (
-                            <a className="hover:underline" href={`/payroll/pay-runs/${app.creditPayRunId}`}>
-                              {creditLabels[app.creditStatus]}
-                            </a>
-                          ) : creditLabels[app.creditStatus]}
-                        </div>
-                      )}
+                    </td>
+
+                    <td className="px-4 py-4 whitespace-nowrap">
+                      {app.creditPayRunId ? (
+                        <a href={`/payroll/pay-runs/${app.creditPayRunId}`} className="hover:underline" aria-label="View payroll credit pay run">
+                          {creditBadge}
+                        </a>
+                      ) : creditBadge}
+                      {creditDetails && <div className="mt-1 text-slate-600">{creditDetails}</div>}
                     </td>
 
                     {/* Actions */}
