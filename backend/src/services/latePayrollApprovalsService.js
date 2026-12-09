@@ -21,7 +21,7 @@ export const listLatePayrollApprovals = async (payRun) => {
     PayRun.find({ payrollPeriodEnd: { $lt: payRun.payrollPeriodStart } }).sort({ payrollPeriodEnd: -1 }).lean(),
     PayrollAdjustment.find({ employeeId: { $in: employeeIds }, status: { $ne: 'CANCELLED' } }).lean()
   ]);
-  if (!requests.length || !priorRuns.length) return [];
+  if (!requests.length) return [];
 
   const [historicalEntries, logs] = await Promise.all([
     PayRunEmployee.find({ payRunId: { $in: priorRuns.map(run => run._id) }, employeeId: { $in: employeeIds } }).lean(),
@@ -39,44 +39,48 @@ export const listLatePayrollApprovals = async (payRun) => {
 
   for (const request of requests) {
     const entry = entryByEmployee.get(String(request.employeeId));
-    const originalRun = priorRuns.find(run =>
-      request.date >= dateLabel(run.payrollPeriodStart) &&
-      request.date <= dateLabel(run.payrollPeriodEnd) &&
-      historicalByRunAndEmployee.has(`${run._id}:${request.employeeId}`)
+    const linkedLog = logByAttendance.get(request.odooAttendanceId);
+    const coveringRuns = priorRuns.filter(run =>
+      request.date >= dateLabel(run.payrollPeriodStart) && request.date <= dateLabel(run.payrollPeriodEnd)
     );
-    if (!originalRun) continue;
+    const belongsToRun = run => linkedLog && linkedLog.employeeName === entry.employeeName &&
+      run.timesheetIds?.some(id => String(id) === String(linkedLog.timesheetId));
+    const originalRun = coveringRuns.find(belongsToRun) || coveringRuns.find(run =>
+      historicalByRunAndEmployee.has(`${run._id}:${request.employeeId}`)
+    ) || coveringRuns[0];
 
-    const approvalDate = request.l2ApprovedAt || request.l1ApprovedAt;
-    if (!approvalDate) continue;
+    const approvalDate = request.l2ApprovedAt || request.l1ApprovedAt || request.updatedAt;
     const isOvertime = request.requestType === 'OVERTIME';
     const type = isOvertime ? 'PRIOR_PERIOD_OT' : 'ATTENDANCE_CORRECTION';
     const approvalReference = `Attendance approval ${request._id}`;
-    const linkedLog = logByAttendance.get(request.odooAttendanceId);
-    const sourceLog = linkedLog && linkedLog.employeeName === entry.employeeName &&
-      originalRun.timesheetIds?.some(id => String(id) === String(linkedLog.timesheetId)) ? linkedLog : null;
-    const alreadyIncluded = adjustments.some(item =>
+    const sourceLog = originalRun && belongsToRun(originalRun) ? linkedLog : null;
+    const existingCredit = adjustments.find(item =>
       String(item.employeeId) === String(request.employeeId) && item.type === type && (
         item.approvalReference === approvalReference ||
         (sourceLog && String(item.sourceTimeLogId) === String(sourceLog._id)) ||
-        (!sourceLog && !item.sourceTimeLogId && dateLabel(item.originalWorkDate) === request.date)
+        (!sourceLog && !item.sourceTimeLogId && item.originalWorkDate &&
+          !item.approvalReference?.startsWith('Attendance approval ') && dateLabel(item.originalWorkDate) === request.date)
       )
     );
-    if (alreadyIncluded) continue;
 
-    const originalIsOpen = originalRun.status === 'DRAFT';
-    const finalizedAt = originalRun.metadata?.approvedAt || originalRun.metadata?.paidAt || originalRun.updatedAt;
-    if (!originalIsOpen && (!finalizedAt || new Date(approvalDate) <= new Date(finalizedAt))) continue;
-
-    const historical = historicalByRunAndEmployee.get(`${originalRun._id}:${request.employeeId}`);
-    const alreadyCounted = historical.breakdown?.employmentType === 'FULL_TIME'
+    const originalIsOpen = originalRun?.status === 'DRAFT';
+    const historical = historicalByRunAndEmployee.get(`${originalRun?._id}:${request.employeeId}`);
+    const alreadyCounted = (historical?.breakdown?.employmentType || entry.breakdown?.employmentType) === 'FULL_TIME'
       ? Math.max(0, (sourceLog?.adjustedHoursWorked || 0) - 8)
       : 0;
-    const overtimeHours = isOvertime ? Math.max(0, request.overtimeHours - alreadyCounted) : 0;
-    if (isOvertime && overtimeHours <= 0) continue;
+    const overtimeHours = isOvertime ? Math.max(0, (request.overtimeHours || 0) - alreadyCounted) : 0;
+    const coveredByOriginalPay = isOvertime && overtimeHours <= 0 &&
+      alreadyCounted > 0 && historical && !originalIsOpen;
+    let creditStatus = 'NOT_CREDITED';
+    if (existingCredit?.status === 'PAID') creditStatus = 'CREDITED';
+    else if (existingCredit?.includedPayRunId) creditStatus = 'INCLUDED';
+    else if (existingCredit) creditStatus = 'QUEUED';
+    else if (coveredByOriginalPay) creditStatus = 'ORIGINAL_PAY';
 
-    const canReview = !originalIsOpen && (Boolean(sourceLog) || request.requestType === 'MISSING_LOG');
     const start = request.correctedCheckIn || request.checkIn;
     const end = request.correctedCheckOut || request.checkOut;
+    const canReview = creditStatus === 'NOT_CREDITED' && !originalIsOpen &&
+      (isOvertime ? overtimeHours > 0 : Boolean(start && end));
     const holiday = sourceLog || (canReview ? await lookupHoliday(request.date) : {});
     candidates.push({
       id: request._id,
@@ -84,8 +88,12 @@ export const listLatePayrollApprovals = async (payRun) => {
       employeeName: entry.employeeName,
       originalWorkDate: request.date,
       originalIsOpen,
+      creditStatus,
+      creditPayRunId: existingCredit?.includedPayRunId,
       canReview,
-      sourcePayRunId: originalRun._id,
+      sourcePayRunId: historical ? originalRun?._id : undefined,
+      originalPayRunId: originalRun?._id,
+      needsPriorPayVerification: !sourceLog || isOvertime,
       type,
       correctionType: isOvertime ? 'LATE_OT_APPROVAL' : request.requestType === 'MISSING_LOG' ? 'MISSING_LOG' : 'INCORRECT_TIME',
       sourceTimesheetId: sourceLog?.timesheetId,
@@ -96,7 +104,7 @@ export const listLatePayrollApprovals = async (payRun) => {
       overtimeHours,
       holidayType: holiday.isHoliday ? String(holiday.holidayType || 'NONE').toUpperCase() : 'NONE',
       approvedBy: request.l2ApprovedBy || request.l1ApprovedBy || '',
-      approvedAt: dateLabel(approvalDate),
+      approvedAt: approvalDate ? dateLabel(approvalDate) : '',
       approvalReference,
       reason: request.reason
     });

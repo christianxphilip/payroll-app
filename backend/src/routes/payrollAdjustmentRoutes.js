@@ -1,5 +1,6 @@
 import { listLatePayrollApprovals } from '../services/latePayrollApprovalsService.js';
 import express from 'express';
+import AttendanceApproval from '../models/AttendanceApproval.js';
 import { authenticate, authorize } from '../middleware/authMiddleware.js';
 import { AppError } from '../middleware/errorHandler.js';
 import PayrollAdjustment from '../models/PayrollAdjustment.js';
@@ -126,16 +127,26 @@ router.post('/pay-runs/:payRunId/employees/:entryId', async (req, res, next) => 
     if (type === 'PRIOR_PERIOD_OT' && Number(overtimeHours) <= 0) {
       throw new AppError('Approved overtime hours must be greater than zero', 400);
     }
-    if (type === 'PRIOR_PERIOD_OT' && (!sourcePayRunId || !sourceTimesheetId || !sourceTimeLogId)) {
-      throw new AppError('Source pay run, timesheet, and attendance log are required for prior-period OT', 400);
-    }
-    if (typeof approvalReference === 'string' && approvalReference.startsWith('Attendance approval ')) {
-      const duplicate = await PayrollAdjustment.exists({
-        employeeId: entry.employeeId,
-        approvalReference,
-        status: { $ne: 'CANCELLED' }
-      });
+    const assessedApprovalId = typeof approvalReference === 'string'
+      ? approvalReference.match(/^Attendance approval ([a-f0-9]{24})$/i)?.[1]
+      : null;
+    if (assessedApprovalId) {
+      const [request, duplicate] = await Promise.all([
+        AttendanceApproval.findOne({
+          _id: assessedApprovalId, employeeId: entry.employeeId, status: 'Valid', date: originalWorkDate
+        }).lean(),
+        PayrollAdjustment.exists({ employeeId: entry.employeeId, approvalReference, status: { $ne: 'CANCELLED' } })
+      ]);
       if (duplicate) throw new AppError('This attendance approval is already included in a payroll adjustment', 409);
+      if (!request || new Date(originalWorkDate) >= payRun.payrollPeriodStart ||
+          (type === 'PRIOR_PERIOD_OT') !== (request.requestType === 'OVERTIME')) {
+        throw new AppError('This prior-period approval is no longer eligible. Check late approvals again.', 409);
+      }
+      if (type === 'PRIOR_PERIOD_OT' && Number(overtimeHours) > request.overtimeHours) {
+        throw new AppError('The credit cannot exceed the approved overtime hours', 400);
+      }
+    } else if (type === 'PRIOR_PERIOD_OT' && (!sourcePayRunId || !sourceTimesheetId || !sourceTimeLogId)) {
+      throw new AppError('Source pay run, timesheet, and attendance log are required for prior-period OT', 400);
     }
     let sourceLog = null;
     if (sourceTimeLogId) {

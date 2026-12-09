@@ -83,8 +83,9 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
       } = lateApproval;
       setForm({
         ...emptyForm,
-        type, correctionType, sourcePayRunId, originalWorkDate, holidayType,
+        type, correctionType, originalWorkDate, holidayType,
         approvedBy, approvedAt, approvalReference,
+        sourcePayRunId: sourcePayRunId || '',
         sourceTimesheetId: sourceTimesheetId || '',
         sourceTimeLogId: sourceTimeLogId || '',
         correctedTimeIn: localDateTimeValue(correctedTimeIn),
@@ -242,7 +243,7 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <label className="text-xs font-medium text-gray-700">Source pay run
-            <select required={form.type === 'PRIOR_PERIOD_OT'} value={form.sourcePayRunId} onChange={(e) => selectPayRun(e.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
+            <select required={form.type === 'PRIOR_PERIOD_OT' && !lateApproval} value={form.sourcePayRunId} onChange={(e) => selectPayRun(e.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
               <option value="">Select pay run</option>
               {sources.payRuns.map((item) => (
                 <option key={item._id} value={item._id}>{dateLabel(item.payrollPeriodStart)} - {dateLabel(item.payrollPeriodEnd)} ({item.status})</option>
@@ -250,7 +251,7 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
             </select>
           </label>
           <label className="text-xs font-medium text-gray-700">Source timesheet
-            <select required={form.type === 'PRIOR_PERIOD_OT'} value={form.sourceTimesheetId} onChange={(e) => selectTimesheet(e.target.value)} disabled={!form.sourcePayRunId} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm disabled:bg-gray-100">
+            <select required={form.type === 'PRIOR_PERIOD_OT' && !lateApproval} value={form.sourceTimesheetId} onChange={(e) => selectTimesheet(e.target.value)} disabled={!form.sourcePayRunId} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm disabled:bg-gray-100">
               <option value="">Select timesheet</option>
               {availableTimesheets.map((item) => (
                 <option key={item._id} value={item._id}>{item.name} ({dateLabel(item.startDate)} - {dateLabel(item.endDate)})</option>
@@ -258,7 +259,7 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
             </select>
           </label>
           <label className="text-xs font-medium text-gray-700">Source attendance log
-            <select required={form.type === 'PRIOR_PERIOD_OT'} value={form.sourceTimeLogId} onChange={(e) => selectLog(e.target.value)} disabled={!form.sourceTimesheetId} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm disabled:bg-gray-100">
+            <select required={form.type === 'PRIOR_PERIOD_OT' && !lateApproval} value={form.sourceTimeLogId} onChange={(e) => selectLog(e.target.value)} disabled={!form.sourceTimesheetId} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm disabled:bg-gray-100">
               <option value="">{form.type === 'ATTENDANCE_CORRECTION' ? 'No source log / missing log' : 'Select attendance log'}</option>
               {availableLogs.map((item) => (
                 <option key={item._id} value={item._id}>{dateLabel(item.date)} | {timeLabel(item.timeIn)} - {timeLabel(item.timeOut)} | Actual {Number(item.hoursWorked || 0).toFixed(2)}h / Approved {Number(item.adjustedHoursWorked || 0).toFixed(2)}h</option>
@@ -267,6 +268,11 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
           </label>
         </div>
 
+        {lateApproval?.needsPriorPayVerification && (
+          <p className="text-sm text-amber-900">
+            Check the original payslip and enter only hours that were still unpaid.
+          </p>
+        )}
         {lateApproval && selectedLog && (
           <p className="text-sm text-gray-700">
             Original payroll log recorded {Number(selectedLog.adjustedHoursWorked || 0).toFixed(2)} payable hours.
