@@ -100,7 +100,6 @@ export const calculateThirteenthMonthRun = async (run) => {
   const coverageStart = startOfDay(run.coverageStart);
   const coverageEnd = endOfDay(run.coverageEnd);
   const actualCutoff = endOfDay(run.actualCutoff);
-  const projectionStart = new Date(Math.min(actualCutoff.getTime() + 1, coverageEnd.getTime() + 1));
 
   const employeeCandidates = await Employee.find({ eligibleForThirteenthMonth: { $ne: false } }).lean();
   const employees = employeeCandidates.filter(employee => {
@@ -117,6 +116,13 @@ export const calculateThirteenthMonthRun = async (run) => {
     payrollPeriodEnd: { $gte: coverageStart, $lte: actualCutoff },
     payrollPeriodStart: { $lte: actualCutoff }
   }, '_id payrollPeriodStart payrollPeriodEnd').lean();
+  const latestFinalizedEnd = finalizedPayRuns.reduce((latest, payRun) => {
+    const end = endOfDay(payRun.payrollPeriodEnd).getTime();
+    return Math.max(latest, end);
+  }, 0);
+  const projectionCutoff = latestFinalizedEnd ? Math.min(latestFinalizedEnd, actualCutoff.getTime()) : actualCutoff.getTime();
+  const projectionStart = new Date(Math.min(projectionCutoff + 1, coverageEnd.getTime() + 1));
+
   const finalizedPayRunIds = finalizedPayRuns.map(payRun => payRun._id);
   const payRunById = new Map(finalizedPayRuns.map(payRun => [String(payRun._id), payRun]));
   const [payrollEntries, schedules] = await Promise.all([
@@ -182,6 +188,9 @@ export const calculateThirteenthMonthRun = async (run) => {
     const thirteenthMonthPay = money(eligibleBasicSalary / 12);
     const calculationNotes = [];
     if (!employeePayrollEntries.length) calculationNotes.push('No Approved or Paid pay runs ending on or before the actual cutoff');
+    if (projectionCutoff < actualCutoff.getTime() && projectionStart <= coverageEnd) {
+      calculationNotes.push(`Projection starts ${dayKey(projectionStart)}, after the latest finalized payroll`);
+    }
     if (projectionStart <= coverageEnd && !projectedDays) calculationNotes.push('No schedules in the projected period');
     if (fallbackDays) calculationNotes.push(`${fallbackDays} projected day(s) filled from weekly off-days`);
 
