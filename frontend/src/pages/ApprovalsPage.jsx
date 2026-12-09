@@ -4,6 +4,16 @@ import Modal from '../components/Modal';
 
 const odooDate = (value) => (value ? new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`) : null);
 
+const creditLabels = {
+  CREDITED: 'Credited',
+  INCLUDED: 'Added to pay run',
+  QUEUED: 'Queued for payroll',
+  ORIGINAL_PAY: 'Included in original pay',
+  NOT_CREDITED: 'Not credited',
+  NO_ADDITIONAL_HOURS: 'No additional hours',
+  REVIEWED_NO_PAY: 'Reviewed · no pay due'
+};
+
 const statusLabel = (status) => ({ Valid: 'Approved', Invalid: 'Rejected' })[status] || status;
 const requestTypeLabel = (type) => ({
   OVERTIME: 'Overtime',
@@ -365,7 +375,7 @@ const ApprovalsPage = () => {
                 </span>
               </div>
               <p className="mt-1 max-w-xl text-xs text-indigo-800">
-                Configure each payroll cutoff independently. The defaults close the 1–15 cutoff on the 18th and month-end on the 3rd of the next month.
+                Employees can file for the current cutoff and up to two previous cutoffs. Each deadline closes filings through the cutoff before the one named below.
               </p>
               {requestLock.automatic?.nextLock && autoLock.enabled && (
                 <p className="mt-2 text-xs font-semibold text-indigo-700">
@@ -377,7 +387,7 @@ const ApprovalsPage = () => {
               )}
             </div>
             <div className="grid grid-cols-1 gap-3 rounded-lg border border-indigo-100 bg-white/70 p-3 sm:grid-cols-2">
-              <div className="col-span-2 text-[11px] font-bold uppercase tracking-wide text-indigo-800">1–15 cutoff</div>
+              <div className="col-span-2 text-[11px] font-bold uppercase tracking-wide text-indigo-800">After the 1–15 cutoff</div>
               <label className="text-xs font-semibold text-gray-600">
                 Days after cutoff
                 <input
@@ -400,7 +410,7 @@ const ApprovalsPage = () => {
                   className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-normal text-gray-800 sm:w-32"
                 />
               </label>
-              <div className="col-span-2 mt-1 text-[11px] font-bold uppercase tracking-wide text-indigo-800">16–month-end cutoff</div>
+              <div className="col-span-2 mt-1 text-[11px] font-bold uppercase tracking-wide text-indigo-800">After the 16–month-end cutoff</div>
               <label className="text-xs font-semibold text-gray-600">
                 Days after cutoff
                 <input
@@ -710,6 +720,15 @@ const ApprovalsPage = () => {
                     {/* Status badge */}
                     <td className="px-4 py-4 whitespace-nowrap">
                       {renderStatusBadge(app.status)}
+                      {creditLabels[app.creditStatus] && (
+                        <div className={`mt-1 text-xs font-medium ${app.creditStatus === 'CREDITED' ? 'text-emerald-700' : 'text-slate-600'}`}>
+                          {app.creditPayRunId ? (
+                            <a className="hover:underline" href={`/payroll/pay-runs/${app.creditPayRunId}`}>
+                              {creditLabels[app.creditStatus]}
+                            </a>
+                          ) : creditLabels[app.creditStatus]}
+                        </div>
+                      )}
                     </td>
 
                     {/* Actions */}

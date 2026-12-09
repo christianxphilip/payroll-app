@@ -7,14 +7,6 @@ import ResponsiveTableWrapper from '../components/ResponsiveTableWrapper';
 import { openGmailPayslip } from '../utils/gmailUtils';
 import PayrollAdjustmentModal from '../components/PayrollAdjustmentModal';
 
-const creditLabels = {
-  CREDITED: 'Credited',
-  INCLUDED: 'Added to pay run',
-  QUEUED: 'Queued for payroll',
-  ORIGINAL_PAY: 'Included in original pay',
-  NOT_CREDITED: 'Not credited'
-};
-
 const PayRunDetailPage = () => {
   const { payRunId } = useParams();
   const navigate = useNavigate();
@@ -477,16 +469,7 @@ const PayRunDetailPage = () => {
                     {request.approvedAt && ` · Approved ${request.approvedAt}`}
                   </div>
                 </div>
-                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${request.creditStatus === 'NOT_CREDITED' ? 'bg-white text-amber-900' : 'bg-emerald-100 text-emerald-800'}`}>
-                  {creditLabels[request.creditStatus]}
-                </span>
-                {request.creditStatus !== 'NOT_CREDITED' ? (
-                  request.creditPayRunId && request.creditPayRunId !== payRunId && (
-                    <button type="button" className="font-medium text-indigo-700 hover:underline" onClick={() => navigate(`/payroll/pay-runs/${request.creditPayRunId}`)}>
-                      View credit pay run
-                    </button>
-                  )
-                ) : request.originalIsOpen ? (
+                {request.originalIsOpen ? (
                   <button type="button" className="font-medium text-indigo-700 hover:underline" onClick={() => navigate(`/payroll/pay-runs/${request.originalPayRunId}`)}>
                     Open original pay run
                   </button>
@@ -499,7 +482,7 @@ const PayRunDetailPage = () => {
                       setPayrollAdjustmentEmployee(employees.find(employee => employee._id === request.entryId));
                     }}
                   >
-                    Review and add
+                    {request.creditStatus === 'NO_ADDITIONAL_HOURS' ? 'Review details' : 'Review and add'}
                   </button>
                 ) : (
                   <span className="text-gray-700">Original payroll log needs review</span>
@@ -949,13 +932,10 @@ const PayRunDetailPage = () => {
           if (!updated) return;
           setPayrollAdjustmentEmployee(updated);
           setEmployees((current) => current.map((item) => item._id === updated._id ? updated : item));
-          setMessage({ type: 'success', text: 'Prior-period pay updated.' });
+          const reviewedWithoutPay = added?.status === 'REVIEWED_NO_PAY';
+          setMessage({ type: 'success', text: reviewedWithoutPay ? 'Correction reviewed. No additional pay due.' : 'Prior-period pay updated.' });
           if (added?.approvalReference) {
-            setLateApprovals(current => current.map(request =>
-              request.approvalReference === added.approvalReference
-                ? { ...request, creditStatus: 'INCLUDED', creditPayRunId: payRunId, canReview: false }
-                : request
-            ));
+            setLateApprovals(current => current.filter(request => request.approvalReference !== added.approvalReference));
             if (lateApproval) {
               setLateApproval(null);
               setPayrollAdjustmentEmployee(null);

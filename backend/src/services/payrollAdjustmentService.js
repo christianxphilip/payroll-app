@@ -1,3 +1,4 @@
+import { calculateActualDuration, calculateNDHours } from './calculationService.js';
 import PayrollAdjustment from '../models/PayrollAdjustment.js';
 import PayRunEmployee from '../models/PayRunEmployee.js';
 
@@ -63,4 +64,15 @@ export const syncPayRunEmployeeAdjustments = async (payRunEmployeeId) => {
   );
   await entry.save();
   return entry;
+};
+
+
+export const calculateAdditionalAttendanceHours = ({ timeIn, timeOut, breakMinutes, sourceLog }) => {
+  const correctedHours = Math.max(0, calculateActualDuration(timeIn, timeOut) - (Number(breakMinutes) || 0) / 60);
+  const originalHours = Number(sourceLog?.adjustedHoursWorked || 0);
+  return {
+    regular: Math.max(0, Math.min(correctedHours, 8) - Math.min(originalHours, 8)),
+    overtime: Math.max(0, Math.max(0, correctedHours - 8) - Math.max(0, originalHours - 8)),
+    night: Math.max(0, calculateNDHours(timeIn, timeOut) - Number(sourceLog?.ndHours || 0))
+  };
 };

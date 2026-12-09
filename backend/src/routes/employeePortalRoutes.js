@@ -1,3 +1,4 @@
+import { getAttendanceCreditStatuses } from '../services/latePayrollApprovalsService.js';
 import express from 'express';
 import PayRun from '../models/PayRun.js';
 import PayRunEmployee from '../models/PayRunEmployee.js';
@@ -108,26 +109,45 @@ const automaticLockState = ({
     const monthEnd = new Date(Date.UTC(year, month + 1, 0));
 
     const cutoffs = [
-      { cutoffEnd: `${year}-${monthText}-15`, graceDays: firstCutoffGraceDays, lockTime: firstCutoffLockTime },
-      { cutoffEnd: dateString(monthEnd), graceDays: monthEndGraceDays, lockTime: monthEndLockTime }
+      {
+        cutoffEnd: `${year}-${monthText}-15`,
+        lockedThrough: dateString(new Date(Date.UTC(year, month, 0))),
+        graceDays: firstCutoffGraceDays,
+        lockTime: firstCutoffLockTime
+      },
+      {
+        cutoffEnd: dateString(monthEnd),
+        lockedThrough: `${year}-${monthText}-15`,
+        graceDays: monthEndGraceDays,
+        lockTime: monthEndLockTime
+      }
     ];
-    for (const { cutoffEnd, graceDays, lockTime } of cutoffs) {
+    for (const { cutoffEnd, lockedThrough, graceDays, lockTime } of cutoffs) {
       const [hour, minute] = lockTime.split(':').map(Number);
       const deadline = new Date(`${cutoffEnd}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+08:00`);
       deadline.setUTCDate(deadline.getUTCDate() + graceDays);
-      deadlines.push({ cutoffEnd, deadline });
+      deadlines.push({ cutoffEnd: lockedThrough, deadline });
     }
   }
 
   deadlines.sort((left, right) => left.deadline - right.deadline);
-  const due = deadlines.filter(item => item.deadline <= now).at(-1) || null;
-  const next = deadlines.find(item => item.deadline > now) || null;
+  const due = deadlines.reduce((latest, item) =>
+    item.deadline <= now && (!latest || item.cutoffEnd > latest.cutoffEnd) ? item : latest, null);
+  const next = deadlines.find(item => item.deadline > now && (!due || item.cutoffEnd > due.cutoffEnd)) || null;
   return { due, next };
+};
+
+// Older versions stored recurring locks in the manual lock field.
+const clearLegacyRecurringLock = (settings) => {
+  if (settings.attendanceRequestLockUpdatedBy !== 'Automatic cutoff rule') return;
+  settings.attendanceRequestLockedThrough = null;
+  settings.attendanceRequestLockUpdatedBy = '';
 };
 
 const getAttendanceRequestLock = async () => {
   const settings = await Settings.getSettings();
 
+  clearLegacyRecurringLock(settings);
   // Resolve a due schedule while handling any attendance request. This does
   // not depend on a continuously running process, so it remains reliable when
   // a free Render service wakes from sleep.
@@ -144,6 +164,7 @@ const getAttendanceRequestLock = async () => {
   }
 
   let nextAutomaticLock = null;
+  let automaticLockedThrough = null;
   if (settings.attendanceRequestAutoLockEnabled) {
     const automatic = automaticLockState({
       firstCutoffGraceDays: settings.attendanceRequestFirstCutoffGraceDays,
@@ -155,19 +176,16 @@ const getAttendanceRequestLock = async () => {
       ? { cutoffEnd: automatic.next.cutoffEnd, scheduledAt: automatic.next.deadline }
       : null;
 
-    if (
-      automatic.due &&
-      (!settings.attendanceRequestLockedThrough || automatic.due.cutoffEnd > settings.attendanceRequestLockedThrough)
-    ) {
-      settings.attendanceRequestLockedThrough = automatic.due.cutoffEnd;
-      settings.attendanceRequestLockUpdatedAt = new Date();
-      settings.attendanceRequestLockUpdatedBy = 'Automatic cutoff rule';
-      await settings.save();
-    }
+    automaticLockedThrough = automatic.due?.cutoffEnd || null;
   }
 
+  // Calculate recurring locks at request time so a rule change can reopen an
+  // automatically closed cutoff while explicit locks still take precedence.
+  const lockedThrough = [settings.attendanceRequestLockedThrough, automaticLockedThrough]
+    .filter(Boolean).sort().at(-1) || null;
+
   return {
-    lockedThrough: settings.attendanceRequestLockedThrough || null,
+    lockedThrough,
     scheduledLockedThrough: settings.attendanceRequestScheduledLockedThrough || null,
     scheduledAt: settings.attendanceRequestLockScheduledAt || null,
     automatic: {
@@ -393,6 +411,7 @@ router.put('/attendance/request-lock/automation', async (req, res, next) => {
     }
 
     const settings = await Settings.getSettings();
+    clearLegacyRecurringLock(settings);
     settings.attendanceRequestAutoLockEnabled = enabled;
     settings.attendanceRequestFirstCutoffGraceDays = firstCutoffGraceDays;
     settings.attendanceRequestFirstCutoffLockTime = firstCutoffLockTime;
@@ -447,6 +466,7 @@ router.put('/attendance/request-lock', async (req, res, next) => {
     }
 
     const settings = await Settings.getSettings();
+    clearLegacyRecurringLock(settings);
     if (scheduledDate) {
       settings.attendanceRequestScheduledLockedThrough = lockedThrough;
       settings.attendanceRequestLockScheduledAt = scheduledDate;
@@ -959,11 +979,13 @@ router.get('/attendance/all-approvals', async (req, res, next) => {
 
     const approvals = await AttendanceApproval.find(query)
       .populate('employeeId', 'employeeName position l1ApproverName l2ApproverName l2ApproverType')
-      .sort({ updatedAt: -1, createdAt: -1 });
+      .sort({ updatedAt: -1, createdAt: -1 })
+      .lean();
 
+    const creditStatuses = req.user.role === 'admin' ? await getAttendanceCreditStatuses(approvals) : new Map();
     res.json({
       success: true,
-      data: approvals
+      data: approvals.map(approval => ({ ...approval, ...creditStatuses.get(String(approval._id)) }))
     });
   } catch (error) {
     next(error);

@@ -20,7 +20,7 @@ const payrollAdjustmentSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['APPROVED_UNPAID', 'INCLUDED_IN_PAYRUN', 'PAID', 'CANCELLED'],
+    enum: ['APPROVED_UNPAID', 'INCLUDED_IN_PAYRUN', 'PAID', 'REVIEWED_NO_PAY', 'CANCELLED'],
     default: 'INCLUDED_IN_PAYRUN',
     index: true
   },
@@ -55,7 +55,7 @@ const payrollAdjustmentSchema = new mongoose.Schema({
 
 payrollAdjustmentSchema.index(
   { sourceTimeLogId: 1, type: 1, status: 1 },
-  { partialFilterExpression: { sourceTimeLogId: { $type: 'objectId' }, status: { $in: ['APPROVED_UNPAID', 'INCLUDED_IN_PAYRUN', 'PAID'] } } }
+  { partialFilterExpression: { sourceTimeLogId: { $type: 'objectId' }, status: { $in: ['APPROVED_UNPAID', 'INCLUDED_IN_PAYRUN', 'PAID', 'REVIEWED_NO_PAY'] } } }
 );
 
 export default mongoose.model('PayrollAdjustment', payrollAdjustmentSchema, 'payroll_app_payrolladjustments');

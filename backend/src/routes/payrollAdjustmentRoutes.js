@@ -10,8 +10,8 @@ import Employee from '../models/Employee.js';
 import TimesheetLog from '../models/TimesheetLog.js';
 import Timesheet from '../models/Timesheet.js';
 import Settings from '../models/Settings.js';
-import { calculateActualDuration, calculateNDHours } from '../services/calculationService.js';
 import {
+  calculateAdditionalAttendanceHours,
   calculatePayrollAdjustment,
   syncPayRunEmployeeAdjustments
 } from '../services/payrollAdjustmentService.js';
@@ -115,6 +115,7 @@ router.post('/pay-runs/:payRunId/employees/:entryId', async (req, res, next) => 
       approvedBy,
       approvedAt,
       approvalReference = '',
+      reviewWithoutPay = false,
       reason
     } = req.body;
 
@@ -161,7 +162,7 @@ router.post('/pay-runs/:payRunId/employees/:entryId', async (req, res, next) => 
       const duplicate = await PayrollAdjustment.findOne({
         sourceTimeLogId,
         type,
-        status: { $in: ['APPROVED_UNPAID', 'INCLUDED_IN_PAYRUN', 'PAID'] }
+        status: { $in: ['APPROVED_UNPAID', 'INCLUDED_IN_PAYRUN', 'PAID', 'REVIEWED_NO_PAY'] }
       });
       if (duplicate) {
         throw new AppError('An active payroll adjustment already exists for this time log', 409);
@@ -198,22 +199,27 @@ router.post('/pay-runs/:payRunId/employees/:entryId', async (req, res, next) => 
     let approvedNightDiffHours = Number(nightDiffHours) || 0;
 
     if (type === 'ATTENDANCE_CORRECTION') {
-      if (!correctedTimeIn || !correctedTimeOut) {
-        throw new AppError('Corrected time-in and time-out are required for attendance corrections', 400);
+      if (!correctedTimeIn || !correctedTimeOut || !(new Date(correctedTimeOut) > new Date(correctedTimeIn))) {
+        throw new AppError('Enter corrected time-in and time-out in order', 400);
       }
-      const duration = calculateActualDuration(correctedTimeIn, correctedTimeOut);
-      const correctedHours = Math.max(0, duration - (Number(breakMinutes) || 0) / 60);
-      const correctedRegularHours = Math.min(correctedHours, 8);
-      const correctedOvertimeHours = Math.max(0, correctedHours - 8);
-      const correctedNightHours = calculateNDHours(correctedTimeIn, correctedTimeOut);
-      const previouslyApprovedHours = Number(sourceLog?.adjustedHoursWorked || 0);
-
-      approvedRegularHours = Math.max(0, correctedRegularHours - Math.min(previouslyApprovedHours, 8));
-      approvedOvertimeHours = Math.max(0, correctedOvertimeHours - Math.max(0, previouslyApprovedHours - 8));
-      approvedNightDiffHours = Math.max(0, correctedNightHours - Number(sourceLog?.ndHours || 0));
+      const { regular, overtime, night } = calculateAdditionalAttendanceHours({
+        timeIn: correctedTimeIn, timeOut: correctedTimeOut, breakMinutes, sourceLog
+      });
+      approvedRegularHours = regular;
+      approvedOvertimeHours = overtime;
+      approvedNightDiffHours = night;
     }
 
-    if (approvedRegularHours + approvedOvertimeHours + approvedNightDiffHours <= 0) {
+    const noAdditionalHours = [approvedRegularHours, approvedOvertimeHours, approvedNightDiffHours]
+      .every(hours => hours < 0.005);
+    if (reviewWithoutPay === true) {
+      if (type !== 'ATTENDANCE_CORRECTION' || !sourceLog || !noAdditionalHours) {
+        throw new AppError('Review without pay requires an original log and zero additional hours', 400);
+      }
+      approvedRegularHours = 0;
+      approvedOvertimeHours = 0;
+      approvedNightDiffHours = 0;
+    } else if (noAdditionalHours) {
       throw new AppError('The correction does not add any payable hours', 400);
     }
     const amounts = calculatePayrollAdjustment({
@@ -231,6 +237,7 @@ router.post('/pay-runs/:payRunId/employees/:entryId', async (req, res, next) => 
       employeeName: entry.employeeName,
       type,
       correctionType,
+      status: reviewWithoutPay === true ? 'REVIEWED_NO_PAY' : 'INCLUDED_IN_PAYRUN',
       sourceTimesheetId: sourceTimesheetId || sourceLog?.timesheetId || null,
       sourcePayRunId: sourcePayRunId || null,
       sourceTimeLogId: sourceTimeLogId || null,

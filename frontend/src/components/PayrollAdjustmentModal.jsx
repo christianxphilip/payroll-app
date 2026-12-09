@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import Modal from './Modal';
-import { payrollAdjustmentAPI } from '../services/api';
+import { holidayAPI, payrollAdjustmentAPI } from '../services/api';
 
 const emptyForm = {
   type: 'PRIOR_PERIOD_OT',
@@ -72,9 +72,13 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [checkingHoliday, setCheckingHoliday] = useState(false);
+  const [holidayWarning, setHolidayWarning] = useState('');
+  const [holidayOverride, setHolidayOverride] = useState(null);
 
   useEffect(() => {
     if (!isOpen || !employee || !payRun) return;
+    setHolidayOverride(null);
     if (lateApproval) {
       const {
         type, correctionType, sourceTimesheetId, sourcePayRunId, sourceTimeLogId,
@@ -111,6 +115,34 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
       .finally(() => setLoading(false));
   }, [isOpen, employee?._id, payRun?._id, lateApproval]);
 
+  useEffect(() => {
+    setHolidayWarning('');
+    const workDate = form.originalWorkDate;
+    if (!isOpen || !workDate) {
+      setCheckingHoliday(false);
+      return;
+    }
+    let active = true;
+    setCheckingHoliday(true);
+    holidayAPI.getAll({ startDate: workDate, endDate: `${workDate}T23:59:59.999Z` })
+      .then(response => {
+        if (!active) return;
+        const holidays = response.data || [];
+        const type = holidays.some(holiday => holiday.type === 'Regular') ? 'REGULAR'
+          : holidays.some(holiday => holiday.type === 'Special') ? 'SPECIAL' : 'NONE';
+        setForm(current => current.originalWorkDate === workDate ? { ...current, holidayType: type } : current);
+      })
+      .catch(() => {
+        if (active) setHolidayWarning('Could not check the holiday calendar. Verify the holiday type before adding.');
+      })
+      .finally(() => {
+        if (active) setCheckingHoliday(false);
+      });
+    return () => { active = false; };
+  }, [isOpen, form.originalWorkDate]);
+
+  const holidayType = holidayOverride?.date === form.originalWorkDate ? holidayOverride.type : form.holidayType;
+
   const setField = (field, value) => setForm((current) => ({ ...current, [field]: value }));
 
   const selectPayRun = (sourcePayRunId) => {
@@ -137,6 +169,7 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
     const approvedHours = Number(log.adjustedHoursWorked || 0);
     const actualHours = Number(log.hoursWorked || 0);
     const unpaidOvertime = Math.max(0, actualHours - Math.max(8, approvedHours));
+    setHolidayOverride(null);
     setForm((current) => ({
       ...current,
       sourceTimeLogId,
@@ -146,7 +179,9 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
         : current.overtimeHours,
       correctedTimeIn: current.type === 'ATTENDANCE_CORRECTION' ? localDateTimeValue(log.timeIn) : current.correctedTimeIn,
       correctedTimeOut: current.type === 'ATTENDANCE_CORRECTION' ? localDateTimeValue(log.timeOut) : current.correctedTimeOut,
-      holidayType: log.isHoliday ? String(log.holidayType || 'NONE').toUpperCase() : 'NONE'
+      holidayType: current.originalWorkDate === new Date(log.date).toISOString().slice(0, 10)
+        ? current.holidayType
+        : log.isHoliday ? String(log.holidayType || 'NONE').toUpperCase() : 'NONE'
     }));
   };
 
@@ -173,6 +208,10 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
     };
   })();
 
+  const noAdditionalHours = !loading && form.type === 'ATTENDANCE_CORRECTION' &&
+    Boolean(form.correctedTimeIn && form.correctedTimeOut) &&
+    [correctionHours.regular, correctionHours.overtime, correctionHours.night].every(hours => hours < 0.005);
+
   const changeType = (type) => {
     setForm((current) => ({
       ...current,
@@ -185,11 +224,14 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
 
   const submit = async (event) => {
     event.preventDefault();
+    const reviewWithoutPay = noAdditionalHours && Boolean(selectedLog);
     setSaving(true);
     setError('');
     try {
       const payload = {
         ...form,
+        holidayType,
+        reviewWithoutPay,
         regularHours: form.type === 'ATTENDANCE_CORRECTION' ? correctionHours.regular : 0,
         overtimeHours: form.type === 'ATTENDANCE_CORRECTION' ? correctionHours.overtime : Number(form.overtimeHours || 0),
         nightDiffHours: form.type === 'ATTENDANCE_CORRECTION' ? correctionHours.night : Number(form.nightDiffHours || 0),
@@ -302,11 +344,13 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
             </select>
           </label>
           <label className="text-xs font-medium text-gray-700">Holiday type
-            <select value={form.holidayType} onChange={(e) => setField('holidayType', e.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
+            <select value={holidayType} onChange={(e) => setHolidayOverride({ date: form.originalWorkDate, type: e.target.value })} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
               <option value="NONE">Not a holiday</option>
               <option value="REGULAR">Regular holiday</option>
               <option value="SPECIAL">Special holiday</option>
             </select>
+            {checkingHoliday && <span className="mt-1 block text-gray-600">Checking the work date…</span>}
+            {holidayWarning && <span role="alert" className="mt-1 block text-amber-800">{holidayWarning}</span>}
           </label>
         </div>
 
@@ -354,17 +398,22 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
           <textarea required rows="3" value={form.reason} onChange={(e) => setField('reason', e.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm" />
         </label>
 
+        {noAdditionalHours && (
+          <p role="status" className="text-sm text-gray-700">
+            The corrected shift adds no payable hours using the selected source log and unpaid break.
+          </p>
+        )}
         <div className="flex justify-end">
-          <button type="submit" disabled={saving} className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg">
-            {saving ? 'Adding...' : 'Add to draft pay run'}
+          <button type="submit" disabled={saving || loading || checkingHoliday || (noAdditionalHours && !selectedLog)} className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg">
+            {saving ? 'Saving…' : noAdditionalHours ? 'Mark reviewed · no pay due' : 'Add to draft pay run'}
           </button>
         </div>
       </form>
 
       <div className="mt-6 border-t border-gray-200 pt-4">
-        <h4 className="text-sm font-semibold text-gray-900 mb-2">Included prior-period earnings</h4>
+        <h4 className="text-sm font-semibold text-gray-900 mb-2">Prior-period payroll entries</h4>
         {loading ? <p className="text-sm text-gray-500">Loading...</p> : items.length === 0 ? (
-          <p className="text-sm text-gray-500">No prior-period earnings added.</p>
+          <p className="text-sm text-gray-500">No prior-period payroll entries yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full text-xs">
@@ -373,7 +422,7 @@ const PayrollAdjustmentModal = ({ isOpen, onClose, payRun, employee, onUpdated, 
                 {items.map((item) => (
                   <tr key={item._id}>
                     <td className="py-2">{new Date(item.originalWorkDate).toLocaleDateString()}</td>
-                    <td className="py-2">{item.type === 'PRIOR_PERIOD_OT' ? 'Prior-period OT' : 'Attendance correction'}</td>
+                    <td className="py-2">{item.status === 'REVIEWED_NO_PAY' ? 'Reviewed · no pay due' : item.type === 'PRIOR_PERIOD_OT' ? 'Prior-period OT' : 'Attendance correction'}</td>
                     <td className="py-2 text-right">{Number((item.regularHours || 0) + (item.overtimeHours || 0)).toFixed(2)}</td>
                     <td className="py-2 text-right font-semibold">₱{money(item.totalAmount)}</td>
                     <td className="py-2 text-right"><button type="button" onClick={() => remove(item)} className="text-red-600 hover:text-red-800">Remove</button></td>
