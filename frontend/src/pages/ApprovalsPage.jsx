@@ -5,6 +5,7 @@ import Modal from '../components/Modal';
 const odooDate = (value) => (value ? new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`) : null);
 
 const creditLabels = {
+  EXCLUDED_TEST: 'Test filing · no payroll credit issued',
   INCLUDED: 'Added to pay run',
   QUEUED: 'Queued for payroll',
   ORIGINAL_PAY: 'Included in original pay',
@@ -663,7 +664,7 @@ const ApprovalsPage = () => {
             <tbody className="divide-y divide-gray-100">
               {visibleRequests.map((app) => {
                 const isPending = app.status === 'For L1 Approval' || app.status === 'For L2 Approval';
-                const isCredited = app.creditStatus === 'CREDITED';
+                const isCredited = ['CREDITED', 'EXCLUDED_TEST'].includes(app.creditStatus);
                 const creditDetails = creditLabels[app.creditStatus];
                 const creditBadge = (
                   <span className={`inline-flex rounded-full border px-2.5 py-1 font-semibold ${

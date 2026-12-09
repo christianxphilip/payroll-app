@@ -139,7 +139,7 @@ router.post('/pay-runs/:payRunId/employees/:entryId', async (req, res, next) => 
         PayrollAdjustment.exists({ employeeId: entry.employeeId, approvalReference, status: { $ne: 'CANCELLED' } })
       ]);
       if (duplicate) throw new AppError('This attendance approval is already included in a payroll adjustment', 409);
-      if (!request || new Date(originalWorkDate) >= payRun.payrollPeriodStart ||
+      if (!request || request.payrollExcludedReason || new Date(originalWorkDate) >= payRun.payrollPeriodStart ||
           (type === 'PRIOR_PERIOD_OT') !== (request.requestType === 'OVERTIME')) {
         throw new AppError('This prior-period approval is no longer eligible. Check late approvals again.', 409);
       }
@@ -158,6 +158,14 @@ router.post('/pay-runs/:payRunId/employees/:entryId', async (req, res, next) => 
       }
       if (sourceTimesheetId && String(sourceLog.timesheetId) !== String(sourceTimesheetId)) {
         throw new AppError('Source time log does not belong to the selected timesheet', 400);
+      }
+      if (type === 'ATTENDANCE_CORRECTION' && sourceLog.odooAttendanceId && await AttendanceApproval.exists({
+        employeeId: entry.employeeId,
+        odooAttendanceId: sourceLog.odooAttendanceId,
+        requestType: { $ne: 'OVERTIME' },
+        payrollExcludedReason: { $exists: true, $ne: '' }
+      })) {
+        throw new AppError('This test filing is excluded from payroll credit', 409);
       }
       const duplicate = await PayrollAdjustment.findOne({
         sourceTimeLogId,

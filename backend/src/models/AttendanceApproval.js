@@ -38,6 +38,10 @@ const attendanceApprovalSchema = new mongoose.Schema({
     type: String,
     enum: ['CORRECTION', 'OVERTIME', 'MISSING_LOG']
   },
+  payrollExcludedReason: {
+    type: String,
+    trim: true
+  },
   overtimeHours: {
     type: Number,
     min: 0.01

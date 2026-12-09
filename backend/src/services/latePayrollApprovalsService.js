@@ -132,7 +132,8 @@ const classifyApprovedPayrollRequests = async (entries, requests, beforeDate) =>
       alreadyCounted > 0 && historical && !originalIsOpen;
     let creditStatus = 'NOT_CREDITED';
     let creditPayRunId = existingCredit?.includedPayRunId;
-    if (existingCredit?.status === 'REVIEWED_NO_PAY') creditStatus = 'REVIEWED_NO_PAY';
+    if (request.payrollExcludedReason) creditStatus = 'EXCLUDED_TEST';
+    else if (existingCredit?.status === 'REVIEWED_NO_PAY') creditStatus = 'REVIEWED_NO_PAY';
     else if (existingCredit?.status === 'PAID') creditStatus = 'CREDITED';
     else if (existingCredit?.includedPayRunId) creditStatus = 'INCLUDED';
     else if (existingCredit) creditStatus = 'QUEUED';
@@ -172,7 +173,7 @@ const classifyApprovedPayrollRequests = async (entries, requests, beforeDate) =>
       originalWorkDate: request.date,
       originalIsOpen,
       creditStatus,
-      creditPayRunId,
+      creditPayRunId: request.payrollExcludedReason ? undefined : creditPayRunId,
       canReview,
       sourcePayRunId: historical ? originalRun?._id : undefined,
       originalPayRunId: originalRun?._id,
