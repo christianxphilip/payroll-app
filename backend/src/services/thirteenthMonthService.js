@@ -12,6 +12,40 @@ const startOfDay = (value) => { const date = new Date(value); date.setUTCHours(0
 const endOfDay = (value) => { const date = new Date(value); date.setUTCHours(23, 59, 59, 999); return date; };
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+const eligibleBasicFields = 'payRunId employeeId employeeName basicSalary thirteenthMonthEligibleBasic compensationVersion totalHoursWorked overtimeHours regularOvertimeHours overtimeRegularHolidayHours overtimeSpecialHolidayHours regularHolidayHours specialHolidayHours';
+
+const actualBasicByPayRun = (payrollEntries, payRunById) => payrollEntries
+  .flatMap(entry => {
+    const run = payRunById.get(String(entry.payRunId));
+    if (!run) return [];
+    return [{
+      payRunId: entry.payRunId,
+      periodStart: run.payrollPeriodStart,
+      periodEnd: run.payrollPeriodEnd,
+      eligibleBasicPay: eligibleBasicForPayrollEntry(entry)
+    }];
+  })
+  .sort((left, right) => new Date(left.periodStart) - new Date(right.periodStart) ||
+    new Date(left.periodEnd) - new Date(right.periodEnd));
+
+export const getActualPayRunBreakdown = async (entry) => {
+  if (entry.actualPayRunBreakdown != null) {
+    return { rows: entry.actualPayRunBreakdown, reconstructed: false };
+  }
+  if (!entry.actualPayRunIds?.length) {
+    return { rows: [], reconstructed: false };
+  }
+  const [runs, payrollEntries] = await Promise.all([
+    PayRun.find({ _id: { $in: entry.actualPayRunIds } }, '_id payrollPeriodStart payrollPeriodEnd').lean(),
+    PayRunEmployee.find({
+      employeeId: entry.employeeId,
+      payRunId: { $in: entry.actualPayRunIds }
+    }, eligibleBasicFields).lean()
+  ]);
+  const rows = actualBasicByPayRun(payrollEntries, new Map(runs.map(run => [String(run._id), run])));
+  return { rows, reconstructed: true };
+};
+
 export const calculateReconciliation = ({ finalEligibleBasic, paidAmount }) => {
   const finalThirteenthMonthPay = money(Math.max(0, finalEligibleBasic) / 12);
   const difference = money(finalThirteenthMonthPay - (Number(paidAmount) || 0));
@@ -84,11 +118,12 @@ export const calculateThirteenthMonthRun = async (run) => {
     payrollPeriodStart: { $lte: actualCutoff }
   }, '_id payrollPeriodStart payrollPeriodEnd').lean();
   const finalizedPayRunIds = finalizedPayRuns.map(payRun => payRun._id);
+  const payRunById = new Map(finalizedPayRuns.map(payRun => [String(payRun._id), payRun]));
   const [payrollEntries, schedules] = await Promise.all([
     finalizedPayRunIds.length
       ? PayRunEmployee.find(
           { payRunId: { $in: finalizedPayRunIds } },
-          'payRunId employeeId employeeName basicSalary thirteenthMonthEligibleBasic compensationVersion totalHoursWorked overtimeHours regularOvertimeHours overtimeRegularHolidayHours overtimeSpecialHolidayHours regularHolidayHours specialHolidayHours'
+          eligibleBasicFields
         ).lean()
       : [],
     projectionStart <= coverageEnd
@@ -165,6 +200,7 @@ export const calculateThirteenthMonthRun = async (run) => {
         paidAmount: prior?.paidAmount || 0,
         actualPayRunCount: employeePayrollEntries.length,
         actualPayRunIds: employeePayrollEntries.map(payrollEntry => payrollEntry.payRunId),
+        actualPayRunBreakdown: actualBasicByPayRun(employeePayrollEntries, payRunById),
         projectedDays,
         projectionUsesWeeklyOffDays,
         weeklyOffDays,

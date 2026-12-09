@@ -21,6 +21,16 @@ const thirteenthMonthEmployeeSchema = new mongoose.Schema({
   finalAuditedAt: { type: Date, default: null },
   actualPayRunCount: { type: Number, default: 0 },
   actualPayRunIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'PayRun' }],
+  actualPayRunBreakdown: {
+    type: [{
+      _id: false,
+      payRunId: { type: mongoose.Schema.Types.ObjectId, ref: 'PayRun', required: true },
+      periodStart: { type: Date, required: true },
+      periodEnd: { type: Date, required: true },
+      eligibleBasicPay: { type: Number, required: true }
+    }],
+    default: undefined
+  },
   projectedDays: { type: Number, default: 0 },
   projectionUsesWeeklyOffDays: { type: Boolean, default: false },
   weeklyOffDays: [{

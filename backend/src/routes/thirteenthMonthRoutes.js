@@ -9,7 +9,8 @@ import {
   attachThirteenthMonthToPayRun,
   auditFinalDecemberPayroll,
   calculateThirteenthMonthRun,
-  detachThirteenthMonthFromPayRun
+  detachThirteenthMonthFromPayRun,
+  getActualPayRunBreakdown
 } from '../services/thirteenthMonthService.js';
 
 const router = express.Router();
@@ -198,8 +199,11 @@ router.get('/:id/payslips/:entryId', async (req, res, next) => {
     const run = await ThirteenthMonthRun.findById(req.params.id).populate('attachedPayRunId', 'payrollPeriodStart payrollPeriodEnd payoutDate status');
     const entry = await ThirteenthMonthEmployee.findOne({ _id: req.params.entryId, runId: req.params.id });
     if (!run || !entry) throw new AppError('13th-month payslip not found', 404);
-    const employee = await Employee.findById(entry.employeeId);
-    res.json({ success: true, data: { run, entry, employee } });
+    const [employee, actualPayRunBreakdown] = await Promise.all([
+      Employee.findById(entry.employeeId),
+      getActualPayRunBreakdown(entry)
+    ]);
+    res.json({ success: true, data: { run, entry, employee, actualPayRunBreakdown } });
   } catch (error) { next(error); }
 });
 
