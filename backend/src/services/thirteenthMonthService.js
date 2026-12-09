@@ -2,6 +2,7 @@ import Employee from '../models/Employee.js';
 import Schedule from '../models/Schedule.js';
 import PayRun from '../models/PayRun.js';
 import PayRunEmployee from '../models/PayRunEmployee.js';
+import PayrollAdjustment from '../models/PayrollAdjustment.js';
 import ThirteenthMonthEmployee from '../models/ThirteenthMonthEmployee.js';
 import { eligibleBasicForPayrollEntry } from './thirteenthMonthEligibleBasicService.js';
 
@@ -14,19 +15,53 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 
 const eligibleBasicFields = 'payRunId employeeId employeeName basicSalary thirteenthMonthEligibleBasic compensationVersion totalHoursWorked overtimeHours regularOvertimeHours overtimeRegularHolidayHours overtimeSpecialHolidayHours regularHolidayHours specialHolidayHours';
 
-const actualBasicByPayRun = (payrollEntries, payRunById) => payrollEntries
-  .flatMap(entry => {
-    const run = payRunById.get(String(entry.payRunId));
-    if (!run) return [];
-    return [{
-      payRunId: entry.payRunId,
+export const getEligibleAttendanceCredits = async (coverageStart, coverageEnd) => {
+  const credits = await PayrollAdjustment.find({
+    type: 'ATTENDANCE_CORRECTION',
+    status: { $in: ['INCLUDED_IN_PAYRUN', 'PAID'] },
+    originalWorkDate: { $gte: coverageStart, $lte: coverageEnd },
+    regularPay: { $gt: 0 }
+  }).select('employeeId includedPayRunId regularPay').lean();
+  if (!credits.length) return { byEmployee: new Map(), payRuns: [] };
+
+  const payRuns = await PayRun.find({
+    _id: { $in: credits.map(credit => credit.includedPayRunId).filter(Boolean) },
+    status: { $in: ['APPROVED', 'PAID'] }
+  }, '_id payrollPeriodStart payrollPeriodEnd').lean();
+  const finalizedIds = new Set(payRuns.map(run => String(run._id)));
+  const byEmployee = new Map();
+  for (const credit of credits) {
+    if (!finalizedIds.has(String(credit.includedPayRunId))) continue;
+    const key = String(credit.employeeId);
+    const employeeCredits = byEmployee.get(key) || [];
+    employeeCredits.push(credit);
+    byEmployee.set(key, employeeCredits);
+  }
+  return { byEmployee, payRuns };
+};
+
+const actualBasicByPayRun = (payrollEntries, payRunById, attendanceCredits = []) => {
+  const rows = new Map();
+  const add = (payRunId, amount, isAttendanceCredit) => {
+    const key = String(payRunId);
+    const run = payRunById.get(key);
+    if (!run) return;
+    const row = rows.get(key) || {
+      payRunId,
       periodStart: run.payrollPeriodStart,
       periodEnd: run.payrollPeriodEnd,
-      eligibleBasicPay: eligibleBasicForPayrollEntry(entry)
-    }];
-  })
-  .sort((left, right) => new Date(left.periodStart) - new Date(right.periodStart) ||
+      eligibleBasicPay: 0,
+      attendanceCorrectionBasicPay: 0
+    };
+    row.eligibleBasicPay += amount;
+    if (isAttendanceCredit) row.attendanceCorrectionBasicPay += amount;
+    rows.set(key, row);
+  };
+  for (const entry of payrollEntries) add(entry.payRunId, eligibleBasicForPayrollEntry(entry), false);
+  for (const credit of attendanceCredits) add(credit.includedPayRunId, credit.regularPay, true);
+  return [...rows.values()].sort((left, right) => new Date(left.periodStart) - new Date(right.periodStart) ||
     new Date(left.periodEnd) - new Date(right.periodEnd));
+};
 
 export const getActualPayRunBreakdown = async (entry) => {
   if (entry.actualPayRunBreakdown != null) {
@@ -125,7 +160,7 @@ export const calculateThirteenthMonthRun = async (run) => {
 
   const finalizedPayRunIds = finalizedPayRuns.map(payRun => payRun._id);
   const payRunById = new Map(finalizedPayRuns.map(payRun => [String(payRun._id), payRun]));
-  const [payrollEntries, schedules] = await Promise.all([
+  const [payrollEntries, schedules, attendanceCredits] = await Promise.all([
     finalizedPayRunIds.length
       ? PayRunEmployee.find(
           { payRunId: { $in: finalizedPayRunIds } },
@@ -137,8 +172,10 @@ export const calculateThirteenthMonthRun = async (run) => {
           employeeName: { $in: names },
           date: { $gte: projectionStart, $lte: coverageEnd }
         }).lean()
-      : []
+      : [],
+    getEligibleAttendanceCredits(coverageStart, new Date(Math.min(projectionCutoff, coverageEnd.getTime())))
   ]);
+  for (const payRun of attendanceCredits.payRuns) payRunById.set(String(payRun._id), payRun);
 
   const payrollEntriesByEmployee = new Map();
   for (const payrollEntry of payrollEntries) {
@@ -178,10 +215,10 @@ export const calculateThirteenthMonthRun = async (run) => {
       useWeeklyOffDays: projectionUsesWeeklyOffDays,
       weeklyOffDays
     });
-    const actualBasicSalary = money(employeePayrollEntries.reduce(
-      (sum, payrollEntry) => sum + eligibleBasicForPayrollEntry(payrollEntry),
-      0
-    ));
+    const employeeCredits = attendanceCredits.byEmployee.get(String(employee._id)) || [];
+    const actualPayRunBreakdown = actualBasicByPayRun(employeePayrollEntries, payRunById, employeeCredits);
+    const attendanceCorrectionBasicSalary = money(employeeCredits.reduce((sum, credit) => sum + credit.regularPay, 0));
+    const actualBasicSalary = money(actualPayRunBreakdown.reduce((sum, row) => sum + row.eligibleBasicPay, 0));
     const projectedBasicSalary = money(projectedHours * hourlyRate);
     const manualAdjustment = Number(prior?.manualAdjustment) || 0;
     const eligibleBasicSalary = money(Math.max(0, actualBasicSalary + projectedBasicSalary + manualAdjustment));
@@ -201,15 +238,16 @@ export const calculateThirteenthMonthRun = async (run) => {
         employeeId: employee._id,
         employeeName: employee.employeeName,
         actualBasicSalary,
+        attendanceCorrectionBasicSalary,
         projectedBasicSalary,
         manualAdjustment,
         adjustmentReason: prior?.adjustmentReason || '',
         eligibleBasicSalary,
         thirteenthMonthPay,
         paidAmount: prior?.paidAmount || 0,
-        actualPayRunCount: employeePayrollEntries.length,
-        actualPayRunIds: employeePayrollEntries.map(payrollEntry => payrollEntry.payRunId),
-        actualPayRunBreakdown: actualBasicByPayRun(employeePayrollEntries, payRunById),
+        actualPayRunCount: actualPayRunBreakdown.length,
+        actualPayRunIds: actualPayRunBreakdown.map(row => row.payRunId),
+        actualPayRunBreakdown,
         projectedDays,
         projectionUsesWeeklyOffDays,
         weeklyOffDays,
@@ -249,21 +287,25 @@ export const auditFinalDecemberPayroll = async (run, auditedBy = 'admin') => {
   }
 
   const auditedAt = new Date();
-  const entries = await ThirteenthMonthEmployee.find({ runId: run._id });
+  const [entries, attendanceCredits] = await Promise.all([
+    ThirteenthMonthEmployee.find({ runId: run._id }),
+    getEligibleAttendanceCredits(coverageStart, coverageEnd)
+  ]);
+  const payRunById = new Map([...finalizedPayRuns, ...attendanceCredits.payRuns].map(payRun => [String(payRun._id), payRun]));
   for (const entry of entries) {
     const employeePayrollEntries = payrollEntriesByEmployee.get(String(entry.employeeId)) || [];
-    const actualBasic = money(employeePayrollEntries.reduce(
-      (sum, payrollEntry) => sum + eligibleBasicForPayrollEntry(payrollEntry),
-      0
-    ));
+    const employeeCredits = attendanceCredits.byEmployee.get(String(entry.employeeId)) || [];
+    const breakdown = actualBasicByPayRun(employeePayrollEntries, payRunById, employeeCredits);
+    const actualBasic = money(breakdown.reduce((sum, row) => sum + row.eligibleBasicPay, 0));
+    entry.finalAttendanceCorrectionBasicSalary = money(employeeCredits.reduce((sum, credit) => sum + credit.regularPay, 0));
     const finalEligibleBasic = money(Math.max(0, actualBasic + (Number(entry.manualAdjustment) || 0)));
     const reconciliation = calculateReconciliation({
       finalEligibleBasic,
       paidAmount: entry.paidAmount
     });
     entry.finalActualBasicSalary = actualBasic;
-    entry.finalAuditPayRunCount = employeePayrollEntries.length;
-    entry.finalAuditPayRunIds = employeePayrollEntries.map(payrollEntry => payrollEntry.payRunId);
+    entry.finalAuditPayRunCount = breakdown.length;
+    entry.finalAuditPayRunIds = breakdown.map(row => row.payRunId);
     entry.finalAuditedAt = auditedAt;
     Object.assign(entry, reconciliation);
     await entry.save();

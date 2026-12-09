@@ -5,12 +5,14 @@ const thirteenthMonthEmployeeSchema = new mongoose.Schema({
   employeeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true, index: true },
   employeeName: { type: String, required: true },
   actualBasicSalary: { type: Number, default: 0 },
+  attendanceCorrectionBasicSalary: { type: Number, default: 0 },
   projectedBasicSalary: { type: Number, default: 0 },
   manualAdjustment: { type: Number, default: 0 },
   adjustmentReason: { type: String, trim: true },
   eligibleBasicSalary: { type: Number, default: 0 },
   thirteenthMonthPay: { type: Number, default: 0 },
   paidAmount: { type: Number, default: 0 },
+  finalAttendanceCorrectionBasicSalary: { type: Number, default: null },
   finalActualBasicSalary: { type: Number, default: null },
   finalThirteenthMonthPay: { type: Number, default: null },
   reconciliationDifference: { type: Number, default: null },
@@ -27,7 +29,8 @@ const thirteenthMonthEmployeeSchema = new mongoose.Schema({
       payRunId: { type: mongoose.Schema.Types.ObjectId, ref: 'PayRun', required: true },
       periodStart: { type: Date, required: true },
       periodEnd: { type: Date, required: true },
-      eligibleBasicPay: { type: Number, required: true }
+      eligibleBasicPay: { type: Number, required: true },
+      attendanceCorrectionBasicPay: { type: Number, default: 0 }
     }],
     default: undefined
   },

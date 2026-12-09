@@ -22,7 +22,13 @@ const ThirteenthMonthPayslipPage = () => {
     <div className="no-print flex justify-between mb-4"><button onClick={() => navigate(`/payroll/13th-month/${runId}`)} className="text-blue-600">← Back</button><button onClick={() => window.print()} className="px-4 py-2 bg-gray-900 text-white rounded-lg">Print Payslip</button></div>
     <div className="bg-white border shadow-sm rounded-xl p-5 sm:p-8"><div className="text-center border-b pb-5"><div className="text-xl font-bold text-orange-600">ESPRO Coffee</div><h1 className="text-2xl font-bold mt-2">13th Month Pay Payslip</h1><div className="text-sm text-gray-500">Coverage: {new Date(run.coverageStart).toLocaleDateString()} – {new Date(run.coverageEnd).toLocaleDateString()}</div></div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 py-5 text-sm"><div><div className="text-xs uppercase text-gray-500 font-bold">Employee</div><div className="font-bold text-lg">{entry.employeeName}</div><div className="text-gray-500">{employee?.position || ''}</div></div><div className="sm:text-right"><div className="text-xs uppercase text-gray-500 font-bold">Payment</div><div>Status: <strong>{run.status}</strong></div><div>Payout: {new Date(run.payoutDate).toLocaleDateString()}</div><div>{run.paymentMethod === 'PAY_RUN' ? 'Included in regular pay run' : 'Separate payment'}</div></div></div>
-      <div className="rounded-lg border divide-y text-sm"><div className="flex justify-between p-3"><span>Actual eligible basic salary</span><strong>{money(entry.actualBasicSalary)}</strong></div><div className="flex justify-between p-3"><span>Projected basic salary through coverage end</span><strong>{money(entry.projectedBasicSalary)}</strong></div>{entry.manualAdjustment !== 0 && <div className="flex justify-between p-3"><span>Adjustment {entry.adjustmentReason && `(${entry.adjustmentReason})`}</span><strong>{money(entry.manualAdjustment)}</strong></div>}<div className="flex justify-between p-3 bg-gray-50"><span>Total eligible basic salary</span><strong>{money(entry.eligibleBasicSalary)}</strong></div><div className="flex justify-between p-4 bg-orange-50 text-lg"><span className="font-bold">13th Month Pay</span><strong className="text-orange-700">{money(entry.thirteenthMonthPay)}</strong></div></div>
+      <div className="rounded-lg border divide-y text-sm"><div className="flex justify-between p-3"><span>Actual eligible basic salary
+          {entry.attendanceCorrectionBasicSalary > 0 && (
+            <span className="block text-xs text-gray-600">
+              Includes {money(entry.attendanceCorrectionBasicSalary)} in regular attendance credits
+            </span>
+          )}
+        </span><strong>{money(entry.actualBasicSalary)}</strong></div><div className="flex justify-between p-3"><span>Projected basic salary through coverage end</span><strong>{money(entry.projectedBasicSalary)}</strong></div>{entry.manualAdjustment !== 0 && <div className="flex justify-between p-3"><span>Adjustment {entry.adjustmentReason && `(${entry.adjustmentReason})`}</span><strong>{money(entry.manualAdjustment)}</strong></div>}<div className="flex justify-between p-3 bg-gray-50"><span>Total eligible basic salary</span><strong>{money(entry.eligibleBasicSalary)}</strong></div><div className="flex justify-between p-4 bg-orange-50 text-lg"><span className="font-bold">13th Month Pay</span><strong className="text-orange-700">{money(entry.thirteenthMonthPay)}</strong></div></div>
       <section aria-labelledby="pay-run-breakdown-heading" className="mt-6">
         <h2 id="pay-run-breakdown-heading" className="mb-2 text-sm font-semibold text-gray-900">
           Eligible basic pay by pay run
@@ -39,7 +45,14 @@ const ThirteenthMonthPayslipPage = () => {
               {payRuns.map(payRun => (
                 <tr key={payRun.payRunId} className="border-t">
                   <td className="px-3 py-2">{formatPeriodDate(payRun.periodStart)} – {formatPeriodDate(payRun.periodEnd)}</td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(payRun.eligibleBasicPay)}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                    {money(payRun.eligibleBasicPay)}
+                    {payRun.attendanceCorrectionBasicPay > 0 && (
+                      <span className="block text-xs text-gray-600">
+                        {money(payRun.attendanceCorrectionBasicPay)} attendance credits
+                      </span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
