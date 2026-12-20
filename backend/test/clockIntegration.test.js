@@ -43,6 +43,25 @@ test('isolated login, Wi-Fi policy, clock transitions and payroll read', { skip:
   assert.equal((await set(admin, '192.0.2.1')).status, 200);
   assert.equal((await punch('in')).status, 403);
   await set(admin, '127.0.0.1');
+  delete process.env.ATTENDANCE_START_DATE;
+  const beta = await (await punch('in')).json();
+  assert.equal(beta.payrollSource, 'ODOO');
+  assert.equal(beta.open.payrollEligible, false);
+  assert.equal((await punch('out', beta.open._id)).status, 200);
+  assert.deepEqual(await localRows(insertedId, previous(today), today), []);
+  const settings = await (await call('/clock-network', admin, undefined, 'GET')).json();
+  const change = (source, current) => call('/clock-network', admin, {
+    source, revision: current.revision, nextDate: current.nextDate
+  }, 'PUT');
+  const pending = await (await change('CAFE', settings)).json();
+  assert.equal(pending.source, 'ODOO');
+  assert.equal(pending.nextSource, 'CAFE');
+  assert.equal((await change('ODOO', settings)).status, 409);
+  const canceled = await (await change('ODOO', pending)).json();
+  assert.equal(canceled.nextSource, 'ODOO');
+  // Simulate a later policy change covering the beta date. Its punches stay excluded.
+  await mongoose.connection.db.collection('payroll_app_clock_network').updateOne({ _id: 'cafe' },
+    { $set: { changes: [{ date: '2020-01-01', source: 'CAFE' }] } });
   const results = await Promise.all([punch('in'), punch('in')]);
   assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
   const { open, shifts } = await results.find(r => r.ok).json();
@@ -59,5 +78,6 @@ test('isolated login, Wi-Fi policy, clock transitions and payroll read', { skip:
   assert.ok(imported.ok, await imported.text());
   const log = await TimesheetLog.findOne({ odooAttendanceId: open._id });
   assert.equal(log.source, 'CAFE');
+  assert.equal(await TimesheetLog.countDocuments({ odooAttendanceId: beta.open._id }), 0);
   assert.equal(log.timeOut.toISOString(), rows[0].checkOut);
 });

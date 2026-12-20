@@ -17,17 +17,20 @@ export default function ClockNetwork() {
       setValue(result.ips.join('\n'));
     }).catch(() => setMessage('Cannot load attendance network settings.'));
   }, []);
-  async function save(activate = false) {
-    if (activate && !window.confirm('Switch attendance to Espro at the next 5 AM Manila time? Close all Odoo shifts before then. This changes the source for payroll.')) return;
+  async function save(source) {
+    if (source && !window.confirm(source === network.source ? 'Cancel the pending payroll switch?' :
+      `Switch payroll to ${source === 'CAFE' ? 'Espro' : 'Odoo'} on ${network.nextDate} at 5 AM Manila time? Close outstanding shifts first.`)) return;
     setSaving(true);
     try {
-      const result = await api.put('/clock-network', { activate, ips: value.split(/[\s,]+/).filter(Boolean) });
+      const result = await api.put('/clock-network', source
+        ? { source, revision: network.revision, nextDate: network.nextDate }
+        : { ips: value.split(/[\s,]+/).filter(Boolean) });
       if (result.ips) {
         setNetwork(result);
         setValue(result.ips.join('\n'));
         setIp(result.ip);
       }
-      setMessage(activate ? 'Attendance switch scheduled.' : 'Attendance networks saved.');
+      setMessage(source ? 'Payroll settings updated.' : 'Attendance networks saved.');
     } catch (e) { setMessage(e.response?.data?.error || 'Could not save networks.'); }
     finally { setSaving(false); }
   }
@@ -44,8 +47,22 @@ export default function ClockNetwork() {
         }}>Add current IP {ip}</Button>
         <Button type="button" disabled={!ip || saving} onClick={() => save()}>Save networks</Button>
       </div>
-      {network?.startDate ? <p>Espro attendance starts at 5 AM Manila time on {network.startDate}. Earlier shifts stay in Odoo.</p> :
-        network?.ips.includes(ip) && <Button disabled={saving || value !== network.ips.join('\n')} type="button" onClick={() => save(true)}>Activate at next 5 AM</Button>}
+      {network?.source && <section className="space-y-3 border-t pt-4">
+        <h3 className="font-semibold">Payroll attendance source</h3>
+        <p>{network.source === 'CAFE' ? 'Espro punches count toward payroll.' :
+          'Odoo is used for payroll. Espro check-ins and check-outs are saved for beta testing only.'}</p>
+        <label className="flex items-center gap-3 font-medium">
+          <input type="checkbox" role="switch" className="h-5 w-5 accent-slate-900"
+            checked={network.nextSource === 'CAFE'}
+            disabled={saving || value !== network.ips.join('\n') || (!network.ips.length && network.nextSource !== 'CAFE')}
+            onChange={e => save(e.target.checked ? 'CAFE' : 'ODOO')} />
+          Use Espro for payroll starting {network.nextDate} at 5 AM Manila time
+        </label>
+        {network.source !== network.nextSource && <p className="text-amber-800">
+          Scheduled switch to {network.nextSource === 'CAFE' ? 'Espro' : 'Odoo'}. Toggle again to cancel.
+        </p>}
+        <p className="text-slate-500">Saving Wi-Fi enables recording. Beta punches stay excluded permanently.</p>
+      </section>}
       <p role="status">{message}</p>
     </CardContent>
   </Card>;

@@ -17,6 +17,12 @@ export default function AttendancePage() {
         <p role="status" className="text-sm">{!data.enabled ? "Schedule preview" : data.open ? 'Checked in at ' + time(data.open.checkIn) : data.last ? 'Checked out at ' + time(data.last.checkOut) : 'Checked out'}</p>
       </CardHeader>
       <CardContent className="space-y-4">
+        {data.enabled && data.payrollSource === 'ODOO' && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+          <strong>Beta · Record only</strong>
+          <p>Keep checking in and out in Odoo for payroll. Espro saves test punches only.</p>
+        </div>}
+        {data.payrollSource === 'CAFE' && data.open?.payrollEligible === false &&
+          <p role="status">This open shift was a beta check-in. Check out before recording a payroll shift.</p>}
         <Button className="h-14 w-full text-lg" disabled={!!error || busy || !data.enabled || !data.onSite}
           onClick={() => refresh(data.open ? 'out' : 'in')}>{busy ? 'Saving…' : data.open ? 'Check out' : 'Check in'}</Button>
         {(!data.enabled || !data.onSite) && <p className="text-center text-sm text-slate-600">{!data.enabled ? 'Continue using Odoo to check in and out until the café clock is activated.' : 'Connect to café Wi-Fi to record attendance.'}</p>}

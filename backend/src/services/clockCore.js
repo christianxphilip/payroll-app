@@ -2,9 +2,9 @@ import { isIP } from 'node:net';
 import { randomInt } from 'node:crypto';
 import { AppError } from '../middleware/errorHandler.js';
 
+import { day, changesFor, sourceFor, workDay } from './payrollSource.js';
+
 const dayMs = 86400000;
-export const day = date => new Date(+date + 8 * 3600000).toISOString().slice(0, 10);
-export const boundary = date => Date.parse(date + 'T05:00:00+08:00');
 export function allowed(ip, list = []) {
   const normalize = value => value.trim().replace(/^::ffff:/i, '').toLowerCase();
   return !!isIP(normalize(ip || '')) && list.map(normalize).includes(normalize(ip));
@@ -31,14 +31,15 @@ export async function runClock(db, employee, ip, action, id, startDate) {
   const Punch = db.collection('payroll_app_punches');
   const Schedule = db.collection('payroll_app_schedules');
   const network = await db.collection('payroll_app_clock_network').findOne({ _id: 'cafe' });
-  const enabled = Boolean(network?.startDate || startDate) && +now > boundary(network?.startDate || startDate);
+  const payrollSource = sourceFor(changesFor(network, startDate), workDay(now));
+  const payrollEligible = payrollSource === 'CAFE';
   const onSite = allowed(ip, network?.ips);
   const owner = { employee: employee._id };
   if (action) {
-    if (!enabled || !onSite) throw new AppError('Attendance requires the café network and an active clock.', 403);
+    if (!onSite) throw new AppError('Attendance requires the café network.', 403);
     await Punch.createIndex({ employee: 1 }, { unique: true, partialFilterExpression: { checkOut: null } });
     if (action === 'in') {
-      try { await Punch.insertOne({ ...owner, _id: 1_000_000_000_000 + randomInt(2 ** 47), checkIn: now, checkOut: null, createdAt: now, updatedAt: now }); }
+      try { await Punch.insertOne({ ...owner, payrollEligible, _id: 1_000_000_000_000 + randomInt(2 ** 47), checkIn: now, checkOut: null, createdAt: now, updatedAt: now }); }
       catch (err) {
         if (err.code !== 11000) throw err;
         throw new AppError('Already checked in. Refresh your clock.', 409);
@@ -61,5 +62,5 @@ export async function runClock(db, employee, ip, action, id, startDate) {
       (+p.checkIn >= s.start || +p.checkIn >= (shifts[i-1]?.end || midnight - dayMs) || +p.checkIn >= midnight && s.date === today && !i));
     s.arrival = first?.checkIn;
   }
-  return { now: Date.now(), name: employee.employeeName, enabled, onSite, shifts, open, last: punches.filter(p => +p.checkOut >= midnight).at(-1) };
+  return { now: Date.now(), name: employee.employeeName, enabled: true, payrollSource, onSite, shifts, open, last: punches.filter(p => +p.checkOut >= midnight).at(-1) };
 }

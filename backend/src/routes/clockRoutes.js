@@ -1,5 +1,5 @@
 import express from 'express';
-import { isIP } from 'node:net';
+import { networkSettings } from '../services/payrollSource.js';
 import Employee from '../models/Employee.js';
 import { authenticate, authorize } from '../middleware/authMiddleware.js';
 import { AppError } from '../middleware/errorHandler.js';
@@ -9,20 +9,12 @@ const router = express.Router();
 const clientIp = req => req.ip.replace(/^::ffff:/i, '');
 
 router.route('/clock-network').all(authenticate, authorize(['admin']))
-  .get(async (req, res, next) => {
+  .all(async (req, res, next) => {
     try {
-      const network = await cafe.Network.findById('cafe').lean();
-      res.set('Cache-Control', 'no-store').json({ ip: clientIp(req), ips: network?.ips || [] });
-    } catch (err) { next(err); }
-  })
-  .put(async (req, res, next) => {
-    try {
-      const ips = req.body?.ips;
-      if (!Array.isArray(ips) || ips.length > 32 || ips.some(ip => typeof ip !== 'string' || !isIP(ip))) {
-        throw new AppError('Enter valid IP addresses', 400);
-      }
-      await cafe.Network.updateOne({ _id: 'cafe' }, { $set: { ips: [...new Set(ips)] } }, { upsert: true });
-      res.json({ success: true });
+      if (!['GET','PUT'].includes(req.method)) throw new AppError('Method not allowed',405);
+      const settings = await networkSettings(cafe.Network.db.db, clientIp(req),
+        req.method === 'PUT' ? req.body : null, process.env.ATTENDANCE_START_DATE);
+      res.set('Cache-Control', 'no-store').json(settings);
     } catch (err) { next(err); }
   });
 

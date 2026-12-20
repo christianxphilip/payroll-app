@@ -19,12 +19,14 @@ const router = express.Router();
 router.use(authenticate);
 
 async function readPunches(employee, startDate, endDate) {
-  const start = await cafe.cutover();
-  const history = employee.odooEmployeeId && startDate < start
-    ? await getEmployeeAttendance({ odooEmployeeId: employee.odooEmployeeId, startDate,
-        endDate: endDate < start ? endDate : cafe.previous(start) })
-    : [];
-  return [...await cafe.localRows(employee._id, startDate, endDate, start), ...history]
+  const periods = await cafe.payrollRanges(startDate, endDate);
+  const history = [];
+  for (const range of periods) {
+    if (employee.odooEmployeeId && range.source === 'ODOO') {
+      history.push(...await getEmployeeAttendance({ odooEmployeeId: employee.odooEmployeeId, ...range }));
+    }
+  }
+  return [...await cafe.localRows(employee._id, startDate, endDate, periods), ...history]
     .sort((a,b) => odooPunchDateTime(b.checkIn) - odooPunchDateTime(a.checkIn));
 }
 
@@ -105,7 +107,7 @@ const syncMissingLog = async (approval, employee) => {
 async function finalizeApproval(approval, targetEmployee) {
   const missing = approval.requestType === 'MISSING_LOG';
   const local = approval.status === 'Valid' && approval.requestType !== 'OVERTIME' &&
-    (missing ? approval.date >= await cafe.cutover() : cafe.nativeId(approval.odooAttendanceId));
+    (missing ? await cafe.usesCafe(approval.date) : cafe.nativeId(approval.odooAttendanceId));
   if (!local) {
     await syncMissingLog(approval, targetEmployee);
     return saveAttendanceApproval(approval);
@@ -300,7 +302,7 @@ router.get('/attendance', async (req, res, next) => {
 
     let odooEmployeeId = employee.odooEmployeeId;
     let linkedByName = false;
-    if (!odooEmployeeId && endDate < await cafe.cutover()) {
+    if (!odooEmployeeId && (await cafe.payrollRanges(startDate, endDate)).every(p => p.source === 'ODOO')) {
       const odooEmployee = await findOdooEmployeeByName(employee.employeeName);
       if (!odooEmployee) throw new AppError(`No Odoo employee matched "${employee.employeeName}".`, 404);
       odooEmployeeId = odooEmployee.id;
@@ -583,7 +585,7 @@ router.post('/attendance/request-approval', async (req, res, next) => {
 
     let requestDate = attendanceDate(checkIn) || attendanceDate(date);
     if (cafe.nativeId(odooAttendanceId)) {
-      const punch = await cafe.Punch.findOne({ _id: Number(odooAttendanceId), employee: employee._id });
+      const punch = await cafe.Punch.findOne({ _id: Number(odooAttendanceId), employee: employee._id, payrollEligible: { $ne: false } });
       if (!punch) throw new AppError('Unknown punch', 404);
       checkIn = punch.checkIn;
       checkOut = punch.checkOut;

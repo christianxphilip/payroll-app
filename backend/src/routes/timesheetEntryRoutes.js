@@ -15,19 +15,24 @@ const router = express.Router();
 router.use(authenticate);
 
 const fetchOdooSource = async (startDate, endDate, fresh = false) => {
-  const start = await cafe.cutover();
+  const periods = await cafe.payrollRanges(startDate, endDate);
   const employees = await Employee.find({ status: { $ne: 'RESIGNED' } }).select('employeeName odooEmployeeId').lean();
   const linked = employees.filter(e => e.odooEmployeeId);
-  const unlinkedEmployeesCount = startDate < start ? employees.length - linked.length : 0;
-  const history = startDate < start && linked.length ? await getAttendanceByEmployee({
-    odooEmployeeIds: linked.map(e => e.odooEmployeeId), startDate,
-    endDate: endDate < start ? endDate : cafe.previous(start), fresh
-  }) : new Map();
+  const legacy = periods.filter(p => p.source === 'ODOO');
+  const unlinkedEmployeesCount = legacy.length ? employees.length - linked.length : 0;
+  const history = new Map();
+  for (const period of legacy) {
+    if (!linked.length) break;
+    const batch = await getAttendanceByEmployee({
+      odooEmployeeIds: linked.map(e => e.odooEmployeeId), ...period, fresh
+    });
+    for (const [id, records] of batch) history.set(id, [...(history.get(id) || []), ...records]);
+  }
   const attendanceByEmployee = new Map();
   for (const employee of employees) {
     attendanceByEmployee.set(String(employee._id), [
       ...(history.get(Number(employee.odooEmployeeId)) || []),
-      ...await cafe.localRows(employee._id, startDate, endDate, start)
+      ...await cafe.localRows(employee._id, startDate, endDate, periods)
     ]);
   }
   return { employees, attendanceByEmployee, unlinkedEmployeesCount };

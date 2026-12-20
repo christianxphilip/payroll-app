@@ -23,3 +23,15 @@ test('clock IDs are safe numeric approval references in a separate range', () =>
   assert.ok(Number.isSafeInteger(id) && nativeId(id));
   assert.equal(nativeId(123456), false);
 });
+
+import { ranges, workDay, boundary } from '../src/services/payrollSource.js';
+test('switches split a cutoff in both directions at the 5 AM Manila boundary', () => {
+  const changes = [{ date: '2026-01-03', source: 'CAFE' }, { date: '2026-01-05', source: 'ODOO' }];
+  assert.deepEqual(ranges(changes, '2026-01-01', '2026-01-15'), [
+    { startDate: '2026-01-01', endDate: '2026-01-02', source: 'ODOO' },
+    { startDate: '2026-01-03', endDate: '2026-01-04', source: 'CAFE' },
+    { startDate: '2026-01-05', endDate: '2026-01-15', source: 'ODOO' }
+  ]);
+  assert.equal(workDay(boundary('2026-01-03')), '2026-01-02');
+  assert.equal(workDay(boundary('2026-01-03') + 1), '2026-01-03');
+});

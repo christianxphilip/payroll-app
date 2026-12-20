@@ -2,8 +2,8 @@ import { DurableObject } from 'cloudflare:workers';
 import { MongoClient, ObjectId } from 'mongodb';
 import { compare } from 'bcryptjs';
 import { SignJWT, jwtVerify } from 'jose';
-import { isIP } from 'node:net';
-import { runClock, day } from '../src/services/clockCore.js';
+import { networkSettings } from '../src/services/payrollSource.js';
+import { runClock } from '../src/services/clockCore.js';
 import { AppError } from '../src/middleware/errorHandler.js';
 
 const routes = new Map([
@@ -67,22 +67,7 @@ export class Clock extends DurableObject {
       const db = this.client.db();
       if (path === '/api/clock-network') {
         if (user.role !== 'admin') return error('Admin only',403);
-        const networks = db.collection('payroll_app_clock_network');
-        if (req.method === 'PUT') {
-          const { ips, activate } = body;
-          if (!Array.isArray(ips) || ips.length > 32 || ips.some(v => typeof v !== 'string' || !isIP(v))) return error('Invalid address',400);
-          if (activate === true) {
-            if (!ips.includes(ip)) return error('Activate on the registered café Wi-Fi.',403);
-            const startDate = day(Date.now() + 19 * 3600000);
-            const result = await networks.updateOne({ _id: 'cafe', startDate: { $exists: false }, ips: ip },
-              { $set: { startDate, activatedAt: new Date() } });
-            if (!result.modifiedCount) return error('Save this network first or refresh settings.',409);
-          } else {
-            await networks.updateOne({ _id: 'cafe' }, { $set: { ips: [...new Set(ips)] } }, { upsert: true });
-          }
-        }
-        const network = await networks.findOne({ _id: 'cafe' });
-        return json({ ip, ips: network?.ips || [], startDate: network?.startDate || null });
+        return json(await networkSettings(db, ip, req.method === 'PUT' ? body : null));
       }
       if (user.role !== 'employee' || !ObjectId.isValid(user.employeeId)) return error('Employee only',403);
       const employee = await db.collection('payroll_app_employees').findOne({ _id: new ObjectId(user.employeeId), status: { $ne: 'RESIGNED' } }, { projection: { employeeName: 1 } });
