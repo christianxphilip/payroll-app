@@ -1,3 +1,4 @@
+import * as cafe from '../services/cafeAttendance.js';
 import express from 'express';
 import Timesheet from '../models/Timesheet.js';
 import TimesheetLog from '../models/TimesheetLog.js';
@@ -14,20 +15,21 @@ const router = express.Router();
 router.use(authenticate);
 
 const fetchOdooSource = async (startDate, endDate, fresh = false) => {
-  const [employees, unlinkedEmployeesCount] = await Promise.all([
-    Employee.find({
-      status: { $ne: 'RESIGNED' },
-      odooEmployeeId: { $ne: null }
-    }).select('employeeName odooEmployeeId').lean(),
-    Employee.countDocuments({
-      status: { $ne: 'RESIGNED' },
-      odooEmployeeId: null
-    })
-  ]);
-  const attendanceByEmployee = await getAttendanceByEmployee({
-    odooEmployeeIds: employees.map(employee => employee.odooEmployeeId),
-    startDate, endDate, fresh
-  });
+  const start = cafe.cutover();
+  const employees = await Employee.find({ status: { $ne: 'RESIGNED' } }).select('employeeName odooEmployeeId').lean();
+  const linked = employees.filter(e => e.odooEmployeeId);
+  const unlinkedEmployeesCount = startDate < start ? employees.length - linked.length : 0;
+  const history = startDate < start && linked.length ? await getAttendanceByEmployee({
+    odooEmployeeIds: linked.map(e => e.odooEmployeeId), startDate,
+    endDate: endDate < start ? endDate : cafe.previous(start), fresh
+  }) : new Map();
+  const attendanceByEmployee = new Map();
+  for (const employee of employees) {
+    attendanceByEmployee.set(String(employee._id), [
+      ...(history.get(Number(employee.odooEmployeeId)) || []),
+      ...await cafe.localRows(employee._id, startDate, endDate)
+    ]);
+  }
   return { employees, attendanceByEmployee, unlinkedEmployeesCount };
 };
 
@@ -41,7 +43,7 @@ const importOdooLogs = async (timesheet, source, { currentEntryOnly = false } = 
     unlinkedEmployeesCount: source.unlinkedEmployeesCount
   };
   for (const employee of source.employees) {
-    const attendance = source.attendanceByEmployee.get(Number(employee.odooEmployeeId)) || [];
+    const attendance = source.attendanceByEmployee.get(String(employee._id)) || [];
     for (const record of attendance) {
       const timeIn = parseOdooPunch(record.checkIn);
       const timeOut = parseOdooPunch(record.checkOut);
@@ -50,7 +52,7 @@ const importOdooLogs = async (timesheet, source, { currentEntryOnly = false } = 
         continue;
       }
       const existing = await TimesheetLog.findOne({ odooAttendanceId: record.id });
-      if (existing && (existing.source !== 'ODOO' || existing.isSubmitted ||
+      if (existing && (!['ODOO', 'CAFE'].includes(existing.source) || existing.isSubmitted ||
           (currentEntryOnly && String(existing.timesheetId) !== String(timesheet._id)))) {
         summary.skippedLogsCount++;
         continue;
@@ -73,7 +75,7 @@ const importOdooLogs = async (timesheet, source, { currentEntryOnly = false } = 
         ...calculated,
         date: timesheetData.date, timeIn, timeOut, odooInvalid: invalid,
         reviewFlag: Boolean(calculated.reviewFlag || invalid || !timeOut),
-        reviewNotes: invalid || !timeOut ? 'Imported from Odoo with an invalid or incomplete attendance log.' : ''
+        reviewNotes: invalid || !timeOut ? 'Imported with an invalid or incomplete attendance log.' : ''
       };
       if (existing) {
         const updated = await TimesheetLog.updateOne(
@@ -83,7 +85,7 @@ const importOdooLogs = async (timesheet, source, { currentEntryOnly = false } = 
       } else {
         try {
           await TimesheetLog.create({
-            ...timesheetData, ...fields, source: 'ODOO', odooAttendanceId: record.id, isSubmitted: false
+            ...timesheetData, ...fields, source: cafe.nativeId(record.id) ? 'CAFE' : 'ODOO', odooAttendanceId: record.id, isSubmitted: false
           });
           summary.generatedLogsCount++;
         } catch (error) {
@@ -311,7 +313,7 @@ router.post('/', async (req, res, next) => {
       data: timesheet,
       importSummary: { generatedLogsCount, refreshedLogsCount, skippedLogsCount, unlinkedEmployeesCount },
       message: generateFromOdoo
-        ? `Timesheet entry created with ${generatedLogsCount} new Odoo attendance logs${refreshedLogsCount ? `; ${refreshedLogsCount} existing logs relinked to schedules` : ''}${skippedLogsCount ? `; ${skippedLogsCount} duplicates skipped` : ''}${unlinkedEmployeesCount ? `; ${unlinkedEmployeesCount} employees are not linked to Odoo` : ''}.`
+        ? `Timesheet entry created with ${generatedLogsCount} new attendance logs${refreshedLogsCount ? `; ${refreshedLogsCount} existing logs relinked to schedules` : ''}${skippedLogsCount ? `; ${skippedLogsCount} duplicates skipped` : ''}${unlinkedEmployeesCount ? `; ${unlinkedEmployeesCount} employees are not linked to Odoo` : ''}.`
         : generateFromSchedules
           ? `Timesheet entry created successfully with ${generatedLogsCount} logs generated from schedules.`
           : 'Timesheet entry created successfully.'
@@ -338,7 +340,7 @@ router.post('/:id/fetch-odoo', async (req, res, next) => {
     const { generatedLogsCount, refreshedLogsCount, skippedLogsCount } = importSummary;
     res.json({
       success: true, importSummary,
-      message: `Odoo fetch complete. Added ${generatedLogsCount}, refreshed ${refreshedLogsCount}, skipped ${skippedLogsCount}.`
+      message: `Attendance fetch complete. Added ${generatedLogsCount}, refreshed ${refreshedLogsCount}, skipped ${skippedLogsCount}.`
     });
   } catch (error) {
     next(error);

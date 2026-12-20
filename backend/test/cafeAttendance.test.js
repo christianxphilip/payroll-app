@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { allowed, shift, day, previous, nativeId, Punch } from '../src/services/cafeAttendance.js';
+
+test('network is closed by default and matches exact addresses', () => {
+  assert.equal(allowed('127.0.0.1'), false);
+  assert.equal(allowed('::ffff:192.0.2.5', ['192.0.2.5']), true);
+  assert.equal(allowed('192.0.2.51', ['192.0.2.5']), false);
+  assert.equal(allowed('192.0.2.5, 10.0.0.2', ['192.0.2.5']), false);
+});
+
+test('Manila midnight, CSV and 24 hour overnight shifts', () => {
+  const date = new Date('2026-01-01');
+  const s = shift({ date, scheduledStartTime: '7PM', scheduledEndTime: '01:30' });
+  assert.equal(day(s.end), '2026-01-02');
+  assert.equal(s.end - s.start, 6.5 * 3600000);
+  assert.equal(previous(day(date)), '2025-12-31');
+  assert.equal(new Date(shift({ date, scheduledStartTime: '12:15 AM' }).start).toISOString(), '2025-12-31T16:15:00.000Z');
+});
+
+test('clock IDs are safe numeric approval references in a separate range', () => {
+  const id = new Punch()._id;
+  assert.ok(Number.isSafeInteger(id) && nativeId(id));
+  assert.equal(nativeId(123456), false);
+});

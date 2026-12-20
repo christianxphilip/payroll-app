@@ -1,3 +1,4 @@
+import clockRoutes from './routes/clockRoutes.js';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -39,6 +40,8 @@ if (process.env.NODE_ENV === 'test') {
 }
 
 const app = express();
+// Only trust known ingress addresses. Never trust arbitrary forwarded headers.
+if (process.env.TRUSTED_PROXY_CIDRS) app.set('trust proxy', process.env.TRUSTED_PROXY_CIDRS);
 const PORT = process.env.PORT || 9001;
 
 // Middleware
@@ -56,6 +59,7 @@ app.get('/', (req, res) => {
   res.json({ message: 'Payroll Timesheet System API', version: '1.0.0' });
 });
 
+if (process.env.ENABLE_LOCAL_CLOCK === 'true' || (process.env.NODE_ENV !== 'production' && !process.env.RENDER)) app.use('/api', clockRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/employees', employeeRoutes);
 app.use('/api/holidays', holidayRoutes);

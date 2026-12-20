@@ -14,7 +14,7 @@ const timesheetLogSchema = new mongoose.Schema({
   },
   source: {
     type: String,
-    enum: ['MANUAL', 'SCHEDULE', 'ODOO'],
+    enum: ['MANUAL', 'SCHEDULE', 'ODOO', 'CAFE'],
     default: 'MANUAL',
     index: true
   },
