@@ -1,5 +1,6 @@
+import ClockNetwork from "../components/ClockNetwork";
 import { useState, useEffect } from 'react';
-import { settingsAPI } from '../services/api';
+import { settingsAPI, clockBase } from '../services/api';
 import Modal from '../components/Modal';
 
 const SettingsPage = () => {
@@ -65,6 +66,7 @@ const SettingsPage = () => {
   return (
     <div className="px-4 py-6">
       <h1 className="text-3xl font-bold text-gray-900 mb-6">Settings</h1>
+      {(import.meta.env.DEV || clockBase) && <ClockNetwork />}
 
       {message.text && (
         <div

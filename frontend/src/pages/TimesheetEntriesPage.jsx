@@ -424,10 +424,10 @@ const TimesheetEntriesPage = () => {
             </div>
             <div className="ml-3 text-sm">
               <label htmlFor="generateFromOdoo" className="cursor-pointer font-semibold text-indigo-900">
-                Fetch actual attendance from Odoo
+                Fetch actual attendance
               </label>
               <p className="mt-0.5 text-xs leading-5 text-indigo-700">
-                Imports time-in and time-out records for linked active employees within this date range. Duplicate Odoo records are skipped, and invalid punches are flagged for review.
+                Imports time-in and time-out records for linked active employees within this date range. Duplicate records are skipped, and invalid punches are flagged for review.
               </p>
             </div>
           </div>
@@ -444,7 +444,7 @@ const TimesheetEntriesPage = () => {
               disabled={creating}
               className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
             >
-              {creating ? 'Fetching…' : formData.generateFromOdoo ? 'Create & Fetch Odoo Attendance' : 'Create'}
+              {creating ? 'Fetching…' : formData.generateFromOdoo ? 'Create & Fetch Attendance' : 'Create'}
             </button>
           </div>
         </form>

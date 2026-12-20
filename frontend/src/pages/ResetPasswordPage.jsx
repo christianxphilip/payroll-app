@@ -1,3 +1,5 @@
+import { Input } from '../components/ui/input';
+import { Button } from '../components/ui/button';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { authAPI } from '../services/api';
@@ -73,13 +75,13 @@ const ResetPasswordPage = () => {
               {account?.username && <> ({account.username})</>}
             </p>
             <label className="block text-sm font-medium text-gray-700 mb-2">New password</label>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength="8" required className="w-full px-4 py-3 border border-gray-300 rounded-lg" />
+            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength="8" required className="w-full px-4 py-3 border border-gray-300 rounded-lg" />
             <label className="block text-sm font-medium text-gray-700 mt-4 mb-2">Confirm new password</label>
-            <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} minLength="8" required className="w-full px-4 py-3 border border-gray-300 rounded-lg" />
+            <Input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} minLength="8" required className="w-full px-4 py-3 border border-gray-300 rounded-lg" />
             {error && <div className="mt-4 p-3 bg-red-100 text-red-700 rounded">{error}</div>}
-            <button type="submit" disabled={status === 'submitting'} className="w-full mt-6 bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 disabled:bg-gray-400">
+            <Button variant="ghost" type="submit" disabled={status === 'submitting'} className="w-full mt-6 bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 disabled:bg-gray-400">
               {status === 'submitting' ? 'Resetting...' : 'Reset password'}
-            </button>
+            </Button>
           </form>
         )}
       </div>

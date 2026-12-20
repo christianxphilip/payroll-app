@@ -15,7 +15,7 @@ const router = express.Router();
 router.use(authenticate);
 
 const fetchOdooSource = async (startDate, endDate, fresh = false) => {
-  const start = cafe.cutover();
+  const start = await cafe.cutover();
   const employees = await Employee.find({ status: { $ne: 'RESIGNED' } }).select('employeeName odooEmployeeId').lean();
   const linked = employees.filter(e => e.odooEmployeeId);
   const unlinkedEmployeesCount = startDate < start ? employees.length - linked.length : 0;
@@ -27,7 +27,7 @@ const fetchOdooSource = async (startDate, endDate, fresh = false) => {
   for (const employee of employees) {
     attendanceByEmployee.set(String(employee._id), [
       ...(history.get(Number(employee.odooEmployeeId)) || []),
-      ...await cafe.localRows(employee._id, startDate, endDate)
+      ...await cafe.localRows(employee._id, startDate, endDate, start)
     ]);
   }
   return { employees, attendanceByEmployee, unlinkedEmployeesCount };

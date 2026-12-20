@@ -1,37 +1,14 @@
+import { Button } from '../components/ui/button';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { employeePortalAPI } from '../services/api';
-import { useAuth } from '../context/AuthContext';
 
 const EmployeePortalPage = () => {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
   const [payslips, setPayslips] = useState([]);
-  const [employeeName, setEmployeeName] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [approverInfo, setApproverInfo] = useState(() => {
-    const cached = sessionStorage.getItem('employee-is-approver');
-    return { isApprover: cached === null ? null : cached === 'true', pendingCount: 0 };
-  });
-
-  useEffect(() => {
-    fetchPayslips();
-    checkApproverStatus();
-  }, []);
-
-  const checkApproverStatus = async () => {
-    try {
-      const res = await employeePortalAPI.getApproverStatus();
-      setApproverInfo({
-        isApprover: Boolean(res.isApprover),
-        pendingCount: res.pendingCount || 0
-      });
-      sessionStorage.setItem('employee-is-approver', String(Boolean(res.isApprover)));
-    } catch {
-      // ignore
-    }
-  };
+  useEffect(() => { fetchPayslips(); }, []);
 
   const fetchPayslips = async () => {
     try {
@@ -41,10 +18,8 @@ const EmployeePortalPage = () => {
         ? res
         : (Array.isArray(res?.data) ? res.data : (Array.isArray(res?.data?.data) ? res.data.data : []));
 
-      const empName = res?.employeeName || res?.data?.employeeName || user?.employeeName || user?.username || 'Employee';
 
       setPayslips(list);
-      setEmployeeName(empName);
     } catch (err) {
       console.error('Failed to load payslips:', err);
       setError(err.response?.data?.error || 'Failed to load your payslips.');
@@ -70,51 +45,6 @@ const EmployeePortalPage = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-12">
-      {/* Employee Top Navbar */}
-      <header className="bg-slate-900 text-white shadow">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-indigo-600 flex items-center justify-center font-bold text-white shadow-sm">
-              {(employeeName || 'E').charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <h1 className="text-base font-bold text-white leading-tight">
-                ESPRO Employee Portal
-              </h1>
-              <p className="text-xs text-slate-300">
-                Logged in as <span className="font-semibold text-white">{employeeName}</span>
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={logout}
-            className="px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors"
-          >
-            Sign Out
-          </button>
-        </div>
-        <div className="max-w-6xl mx-auto px-4 pb-3 flex gap-2 text-sm">
-          {user?.managerScope && (
-            <button onClick={() => navigate('/employee/schedules')} className="rounded-lg px-3 py-2 font-semibold text-orange-300 hover:bg-slate-800 hover:text-orange-200 transition-colors">Schedule</button>
-          )}
-          <button className="rounded-lg bg-white px-3 py-2 font-semibold text-slate-900 shadow-sm">Payslips</button>
-          <button onClick={() => navigate('/employee/timesheet')} className="rounded-lg px-3 py-2 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition-colors">Timesheet</button>
-          {(approverInfo.isApprover !== false || user?.role === 'admin' || approverInfo.pendingCount > 0) && (
-            <button
-              onClick={() => navigate('/employee/timesheet?tab=approvals')}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-2 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition-colors"
-            >
-              <span>Approvals</span>
-              {approverInfo.pendingCount > 0 && (
-                <span className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                  {approverInfo.pendingCount}
-                </span>
-              )}
-            </button>
-          )}
-        </div>
-      </header>
-
       {/* Main Content Container */}
       <main className="max-w-6xl mx-auto px-4 pt-8">
         <div className="mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -214,7 +144,7 @@ const EmployeePortalPage = () => {
                   </div>
 
                   <div className="bg-gray-50 px-5 py-3 border-t border-gray-100">
-                    <button
+                    <Button variant="ghost"
                       onClick={() => navigate(`/employee/payslips/${item.payRunId}`)}
                       className="w-full py-2 px-4 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition-colors flex items-center justify-center gap-2 shadow-sm"
                     >
@@ -223,7 +153,7 @@ const EmployeePortalPage = () => {
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                       </svg>
                       View & Print Payslip
-                    </button>
+                    </Button>
                   </div>
                 </div>
               );

@@ -1,9 +1,10 @@
 {
   "name": "espro-clock",
   "main": "edge/worker.js",
-  "compatibility_date": "2026-05-01",
-  "containers": [{ "class_name": "Clock", "image": "./Clock.Dockerfile", "max_instances": 1, "instance_type": "basic" }],
+  "compatibility_date": "2026-08-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
   "durable_objects": { "bindings": [{ "name": "CLOCK", "class_name": "Clock" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Clock"] }],
-  "triggers": { "crons": ["*/5 * * * *"] }
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Clock"] }]
 }

@@ -1,6 +1,9 @@
+import { Textarea } from '../components/ui/textarea';
+import { Input } from '../components/ui/input';
+import { Button } from '../components/ui/button';
+import { useOutletContext } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useSearchParams } from 'react-router-dom';
 import { employeePortalAPI } from '../services/api';
 import Modal from '../components/Modal';
 
@@ -54,9 +57,7 @@ const overtimeStatus = {
 };
 
 const EmployeeTimesheetPage = () => {
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const { user, logout } = useAuth();
+  const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') === 'approvals' ? 'approvals' : 'timesheet');
   const [page, setPage] = useState(0);
   const [range, setRange] = useState({ startDate: '', endDate: '' });
@@ -74,6 +75,8 @@ const EmployeeTimesheetPage = () => {
     return cached === null ? null : cached === 'true';
   });
   const [pendingReviewsCount, setPendingReviewsCount] = useState(0);
+  const { setReview } = useOutletContext();
+  useEffect(() => { setReview({ isApprover, pendingCount: pendingReviewsCount }); }, [isApprover, pendingReviewsCount, setReview]);
   const [pendingApprovals, setPendingApprovals] = useState([]);
   const [loadingApprovals, setLoadingApprovals] = useState(false);
 
@@ -352,72 +355,8 @@ const EmployeeTimesheetPage = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-12">
-      {/* Employee Top Navbar */}
-      <header className="bg-slate-900 text-white shadow">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-indigo-600 flex items-center justify-center font-bold text-white shadow-sm">
-              {(employee?.name || user?.employeeName || user?.username || 'E').charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <h1 className="text-base font-bold text-white leading-tight">ESPRO Employee Portal</h1>
-              <p className="text-xs text-slate-300">
-                Logged in as <span className="font-semibold text-white">{employee?.name || user?.employeeName || user?.username}</span>
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={logout}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
-          >
-            Sign Out
-          </button>
-        </div>
-        <div className="max-w-6xl mx-auto px-4 pb-3 flex gap-2 text-sm">
-          {user?.managerScope && (
-            <button onClick={() => navigate('/employee/schedules')} className="rounded-lg px-3 py-2 font-semibold text-orange-300 hover:bg-slate-800 hover:text-orange-200 transition-colors">Schedule</button>
-          )}
-          <button
-            onClick={() => navigate('/employee/payslips')}
-            className="rounded-lg px-3 py-2 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition-colors"
-          >
-            Payslips
-          </button>
-          <button
-            onClick={() => {
-              setActiveTab('timesheet');
-              setSearchParams({});
-            }}
-            className={`rounded-lg px-3 py-2 font-semibold transition-colors ${
-              activeTab === 'timesheet'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-200 hover:bg-slate-800 hover:text-white'
-            }`}
-          >
-            Timesheet
-          </button>
-          {(isApprover !== false || user?.role === 'admin' || pendingReviewsCount > 0 || activeTab === 'approvals') && (
-            <button
-              onClick={() => {
-                setActiveTab('approvals');
-                setSearchParams({ tab: 'approvals' });
-              }}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-2 font-semibold transition-colors ${
-                activeTab === 'approvals'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-200 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <span>Approvals</span>
-              {pendingReviewsCount > 0 && (
-                <span className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                  {pendingReviewsCount}
-                </span>
-              )}
-            </button>
-          )}
-        </div>
-      </header>
+
+
 
       {/* Main Container */}
       <main className="mx-auto max-w-6xl px-4 pt-8">
@@ -427,7 +366,7 @@ const EmployeeTimesheetPage = () => {
             message.type === 'error' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
           }`}>
             <span>{message.text}</span>
-            <button onClick={() => setMessage({ type: '', text: '' })} className="font-bold ml-2">✕</button>
+            <Button variant="ghost" onClick={() => setMessage({ type: '', text: '' })} className="font-bold ml-2">✕</Button>
           </div>
         )}
 
@@ -438,7 +377,7 @@ const EmployeeTimesheetPage = () => {
           </h2>
           <p className="mt-1 text-sm text-gray-500">
             {activeTab === 'timesheet'
-              ? 'Attendance logs synchronized from Odoo and approval workflow.'
+              ? 'Review your attendance and request corrections.'
               : 'Review time-log corrections and overtime requests.'}
           </p>
         </div>
@@ -505,22 +444,22 @@ const EmployeeTimesheetPage = () => {
                 Payroll cutoff <span className="ml-2 tabular-nums">{range.startDate} – {range.endDate}</span>
               </div>
               <div className="flex gap-2">
-                <button
+                <Button variant="ghost"
                   type="button"
                   disabled={loading || page >= 2}
                   onClick={() => setPage(current => current + 1)}
                   className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                 >
                   ← Previous cutoff
-                </button>
-                <button
+                </Button>
+                <Button variant="ghost"
                   type="button"
                   disabled={loading || page === 0}
                   onClick={() => setPage(current => current - 1)}
                   className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                 >
                   Next cutoff →
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -594,29 +533,29 @@ const EmployeeTimesheetPage = () => {
                             </td>
                             <td className="whitespace-nowrap px-3 py-2 text-xs">
                               {canAdd && (
-                                <button type="button" onClick={() => openPunch('in')} className="font-semibold text-indigo-700 hover:underline">
+                                <Button variant="ghost" type="button" onClick={() => openPunch('in')} className="font-semibold text-indigo-700 hover:underline">
                                   {missingRequest ? 'Refile time log' : 'Add time log'}
-                                </button>
+                                </Button>
                               )}
                               {!record && dayLocked && (!missingRequest || missingRequest.status === 'Invalid') && (
                                 <span className="text-slate-600">Requests closed</span>
                               )}
                               {canRequestCorrection && (
                                 record.requestLocked ? <span className="text-slate-600">Requests closed</span> : (
-                                  <button type="button" onClick={() => openRequestModal(record, 'in')} className="mr-3 font-semibold text-indigo-700 hover:underline">
+                                  <Button variant="ghost" type="button" onClick={() => openRequestModal(record, 'in')} className="mr-3 font-semibold text-indigo-700 hover:underline">
                                     {record.status === 'Valid' ? 'Edit time log' : 'Request correction'}
-                                  </button>
+                                  </Button>
                                 )
                               )}
                               {canFileOvertime && (
                                 record.overtimeRequestLocked ? <span className="text-slate-600">OT filing closed</span> : (
-                                  <button
+                                  <Button variant="ghost"
                                     type="button"
                                     onClick={() => setOvertimeModal({ record, hours: overtime?.overtimeHours ?? '', reason: overtime?.reason ?? '', submitting: false, error: '' })}
                                     className="font-semibold text-indigo-700 hover:underline"
                                   >
                                     {overtime ? 'Refile OT' : 'File OT'}
-                                  </button>
+                                  </Button>
                                 )
                               )}
                             </td>
@@ -690,20 +629,20 @@ const EmployeeTimesheetPage = () => {
 
                       {/* Actions: Approve / Reject */}
                       <div className="flex sm:justify-end items-center gap-2">
-                        <button
+                        <Button variant="ghost"
                           type="button"
                           onClick={() => setActionModal({ isOpen: true, approval: app, action: 'APPROVE', notes: '', submitting: false })}
                           className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 shadow-sm transition-colors"
                         >
                           Approve
-                        </button>
-                        <button
+                        </Button>
+                        <Button variant="ghost"
                           type="button"
                           onClick={() => setActionModal({ isOpen: true, approval: app, action: 'REJECT', notes: '', submitting: false })}
                           className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 shadow-sm transition-colors"
                         >
                           Reject
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   ))}
@@ -737,7 +676,7 @@ const EmployeeTimesheetPage = () => {
               <label className="block text-xs font-semibold text-gray-700 mb-1">
                 {requestModal.record.missing ? 'Time In *' : 'Corrected Check In (leave as is if unchanged)'}
               </label>
-              <input
+              <Input
                 type="datetime-local"
                 required={requestModal.record.missing}
                 min={requestModal.record.missing ? `${requestModal.record.workDate}T10:00` : undefined}
@@ -752,7 +691,7 @@ const EmployeeTimesheetPage = () => {
               <label className="block text-xs font-semibold text-gray-700 mb-1">
                 {requestModal.record.missing ? 'Time Out' : 'Corrected Check Out'} <span className="text-red-500">*</span>
               </label>
-              <input
+              <Input
                 type="datetime-local"
                 required
                 autoFocus={requestModal.focusField === 'out'}
@@ -766,7 +705,7 @@ const EmployeeTimesheetPage = () => {
               <label className="block text-xs font-semibold text-gray-700 mb-1">
                 Reason <span className="text-red-500">*</span>
               </label>
-              <textarea
+              <Textarea
                 required
                 rows={3}
                 placeholder="e.g. Forgot to clock out before leaving, device offline, etc."
@@ -777,20 +716,20 @@ const EmployeeTimesheetPage = () => {
             </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t">
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => setRequestModal(prev => ({ ...prev, isOpen: false }))}
                 className="rounded-lg border border-gray-300 px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50"
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button variant="ghost"
                 type="submit"
                 disabled={requestModal.submitting}
                 className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
                 {requestModal.submitting ? 'Submitting…' : 'Submit for L1 Approval'}
-              </button>
+              </Button>
             </div>
           </form>
         )}
@@ -809,7 +748,7 @@ const EmployeeTimesheetPage = () => {
             {overtimeModal.error && <p role="alert" className="text-red-700">{overtimeModal.error}</p>}
             <label className="block font-semibold">
               Overtime hours
-              <input
+              <Input
                 type="number" required min="0.01" max={overtimeModal.record.overtimeFilingLimit ?? overtimeModal.record.workedHours} step="0.01"
                 value={overtimeModal.hours}
                 onChange={e => setOvertimeModal(prev => ({ ...prev, hours: e.target.value }))}
@@ -818,7 +757,7 @@ const EmployeeTimesheetPage = () => {
             </label>
             <label className="block font-semibold">
               Reason for overtime
-              <textarea
+              <Textarea
                 required rows={3} value={overtimeModal.reason}
                 placeholder="For example, worked through the scheduled break"
                 onChange={e => setOvertimeModal(prev => ({ ...prev, reason: e.target.value }))}
@@ -826,12 +765,12 @@ const EmployeeTimesheetPage = () => {
               />
             </label>
             <div className="flex justify-end gap-2">
-              <button type="button" disabled={overtimeModal.submitting} onClick={() => setOvertimeModal(null)} className="rounded-lg border px-4 py-2">
+              <Button variant="ghost" type="button" disabled={overtimeModal.submitting} onClick={() => setOvertimeModal(null)} className="rounded-lg border px-4 py-2">
                 Cancel
-              </button>
-              <button type="submit" disabled={overtimeModal.submitting || !overtimeModal.reason.trim()} className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white disabled:opacity-50">
+              </Button>
+              <Button variant="ghost" type="submit" disabled={overtimeModal.submitting || !overtimeModal.reason.trim()} className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white disabled:opacity-50">
                 {overtimeModal.submitting ? 'Submitting…' : 'Submit for L1 Approval'}
-              </button>
+              </Button>
             </div>
           </form>
         )}
@@ -855,7 +794,7 @@ const EmployeeTimesheetPage = () => {
               <label className="block text-xs font-semibold text-gray-700 mb-1">
                 {actionModal.action === 'APPROVE' ? 'Optional Notes' : 'Rejection Reason *'}
               </label>
-              <textarea
+              <Textarea
                 rows={3}
                 required={actionModal.action === 'REJECT'}
                 placeholder={actionModal.action === 'APPROVE' ? 'Add any remarks (optional)' : 'Provide reason for rejection'}
@@ -866,14 +805,14 @@ const EmployeeTimesheetPage = () => {
             </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t">
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => setActionModal(prev => ({ ...prev, isOpen: false }))}
                 className="rounded-lg border border-gray-300 px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50"
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button variant="ghost"
                 type="button"
                 disabled={actionModal.submitting || (actionModal.action === 'REJECT' && !actionModal.notes.trim())}
                 onClick={handleAction}
@@ -882,7 +821,7 @@ const EmployeeTimesheetPage = () => {
                 }`}
               >
                 {actionModal.submitting ? 'Processing…' : (actionModal.action === 'APPROVE' ? 'Confirm Approval' : 'Confirm Rejection')}
-              </button>
+              </Button>
             </div>
           </div>
         )}

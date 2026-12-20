@@ -6,8 +6,7 @@ import { AppError } from '../middleware/errorHandler.js';
 import * as cafe from '../services/cafeAttendance.js';
 
 const router = express.Router();
-const clientIp = req => (process.env.CLOCK_CONTAINER === 'true'
-  ? req.get('X-Clock-IP') || '' : req.ip).replace(/^::ffff:/i, '');
+const clientIp = req => req.ip.replace(/^::ffff:/i, '');
 
 router.route('/clock-network').all(authenticate, authorize(['admin']))
   .get(async (req, res, next) => {

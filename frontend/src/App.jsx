@@ -1,3 +1,5 @@
+import EmployeeLayout from './components/EmployeeLayout';
+import AttendancePage from './pages/AttendancePage';
 import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -50,48 +52,15 @@ function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
 
-          {/* Employee Portal Routes (Standalone Header Layout) */}
-          <Route
-            path="/employee/schedules"
-            element={
-              <ProtectedRoute allowedRoles={['employee']}>
-                <EmployeeSchedulePage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/employee/payslips"
-            element={
-              <ProtectedRoute allowedRoles={['employee']}>
-                <EmployeePortalPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/employee/payslips/:payRunId"
-            element={
-              <ProtectedRoute allowedRoles={['employee']}>
-                <EmployeePayslipViewPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/employee/timesheet"
-            element={
-              <ProtectedRoute allowedRoles={['employee']}>
-                <EmployeeTimesheetPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/employee/approvals"
-            element={
-              <ProtectedRoute allowedRoles={['employee']}>
-                <Navigate to="/employee/timesheet?tab=approvals" replace />
-              </ProtectedRoute>
-            }
-          />
-          
+          <Route path="/employee" element={<ProtectedRoute allowedRoles={['employee']}><EmployeeLayout /></ProtectedRoute>}>
+            <Route index element={<Navigate to="attendance" replace />} />
+            <Route path="attendance" element={<AttendancePage />} />
+            <Route path="schedules" element={<EmployeeSchedulePage />} />
+            <Route path="payslips" element={<EmployeePortalPage />} />
+            <Route path="payslips/:payRunId" element={<EmployeePayslipViewPage />} />
+            <Route path="timesheet" element={<EmployeeTimesheetPage />} />
+            <Route path="approvals" element={<Navigate to="/employee/timesheet?tab=approvals" replace />} />
+          </Route>
           <Route path="/" element={<ProtectedRoute allowedRoles={['admin']}><Layout /></ProtectedRoute>}>
             <Route index element={<HomeRedirect />} />
             <Route path="dashboard" element={<ProtectedRoute allowedRoles={['admin']}><Dashboard /></ProtectedRoute>} />

@@ -11,6 +11,9 @@ const getBaseUrl = () => {
 };
 
 const API_BASE_URL = getBaseUrl();
+export const clockBase = import.meta.env.VITE_CLOCK_API_URL ||
+  (import.meta.env.PROD && API_BASE_URL === 'https://espro-payroll-backend.onrender.com/api'
+    ? 'https://espro-clock.esprocoffee.workers.dev/api' : '');
 
 // Create axios instance
 const api = axios.create({
@@ -22,6 +25,9 @@ const api = axios.create({
 
 // Add auth token to requests
 api.interceptors.request.use((config) => {
+  if (clockBase && !config.useOrigin && ['/auth/login', '/auth/verify', '/employee-portal/clock', '/clock-network'].includes(config.url)) {
+    config.baseURL = clockBase;
+  }
   const token = localStorage.getItem('token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -33,7 +39,14 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response.data,
   (error) => {
-    if (error.response?.status === 401) {
+    const config = error.config;
+    // Retry authentication only on transport/server failure. Never replay punches.
+    if (clockBase && config?.baseURL === clockBase && !config.useOrigin &&
+        ['/auth/login', '/auth/verify'].includes(config.url) &&
+        (!error.response || error.response.status >= 500)) {
+      return api.request({ ...config, baseURL: API_BASE_URL, useOrigin: true });
+    }
+    if (error.response?.status === 401 && config?.url !== '/auth/login') {
       localStorage.removeItem('token');
       window.location.href = '/login';
     }

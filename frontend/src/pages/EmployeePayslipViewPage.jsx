@@ -1,3 +1,4 @@
+import { Button } from '../components/ui/button';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { employeePortalAPI } from '../services/api';
@@ -68,12 +69,12 @@ const EmployeePayslipViewPage = () => {
           <div className="w-12 h-12 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-3 font-bold text-xl">!</div>
           <h2 className="text-xl font-bold text-gray-800 mb-2">Unable to Load Payslip</h2>
           <p className="text-sm text-gray-600 mb-6">{error || 'Payslip record not found.'}</p>
-          <button
+          <Button variant="ghost"
             onClick={() => navigate('/employee/payslips')}
             className="px-4 py-2 text-sm bg-indigo-600 text-white font-medium rounded-xl hover:bg-indigo-700"
           >
             Return to My Payslips
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -102,7 +103,7 @@ const EmployeePayslipViewPage = () => {
     <div className="min-h-screen bg-gray-100 py-6 px-4">
       {/* Top Action Bar (hidden when printing) */}
       <div className="max-w-4xl mx-auto mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
-        <button
+        <Button variant="ghost"
           onClick={() => navigate('/employee/payslips')}
           className="flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 rounded-xl border border-gray-300 shadow-sm transition-colors"
         >
@@ -110,9 +111,9 @@ const EmployeePayslipViewPage = () => {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
           </svg>
           Back to My Payslips
-        </button>
+        </Button>
 
-        <button
+        <Button variant="ghost"
           onClick={() => window.print()}
           className="flex items-center justify-center gap-2 px-5 py-2 text-xs sm:text-sm font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow transition-colors"
         >
@@ -120,7 +121,7 @@ const EmployeePayslipViewPage = () => {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 000-4h-6a2 2 0 000 4zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
           </svg>
           Print / Download PDF
-        </button>
+        </Button>
       </div>
 
       {/* Official Payslip Printable Container */}

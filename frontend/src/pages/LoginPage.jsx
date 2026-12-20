@@ -1,3 +1,5 @@
+import { Input } from '../components/ui/input';
+import { Button } from '../components/ui/button';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -22,7 +24,7 @@ const LoginPage = () => {
 
     if (result.success) {
       if (result.user?.role === 'employee') {
-        navigate('/employee/payslips');
+        navigate('/employee/attendance');
       } else {
         navigate('/dashboard');
       }
@@ -45,7 +47,7 @@ const LoginPage = () => {
             <label htmlFor="username" className="block text-sm font-medium text-gray-700 mb-2">
               Username <span className="text-gray-400 font-normal">(optional)</span>
             </label>
-            <input
+            <Input
               type="text"
               id="username"
               value={username}
@@ -60,7 +62,7 @@ const LoginPage = () => {
               Password
             </label>
             <div className="relative">
-              <input
+              <Input
                 type={showPassword ? 'text' : 'password'}
                 id="password"
                 value={password}
@@ -69,7 +71,7 @@ const LoginPage = () => {
                 placeholder="Enter password"
                 required
               />
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 focus:outline-none p-1"
@@ -85,7 +87,7 @@ const LoginPage = () => {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                   </svg>
                 )}
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -95,13 +97,13 @@ const LoginPage = () => {
             </div>
           )}
 
-          <button
+          <Button variant="ghost"
             type="submit"
             disabled={loading}
             className="w-full bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 transition-colors disabled:bg-gray-400"
           >
             {loading ? 'Logging in...' : 'Login'}
-          </button>
+          </Button>
         </form>
       </div>
     </div>

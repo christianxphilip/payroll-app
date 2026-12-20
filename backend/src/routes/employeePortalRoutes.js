@@ -19,12 +19,12 @@ const router = express.Router();
 router.use(authenticate);
 
 async function readPunches(employee, startDate, endDate) {
-  const start = cafe.cutover();
+  const start = await cafe.cutover();
   const history = employee.odooEmployeeId && startDate < start
     ? await getEmployeeAttendance({ odooEmployeeId: employee.odooEmployeeId, startDate,
         endDate: endDate < start ? endDate : cafe.previous(start) })
     : [];
-  return [...await cafe.localRows(employee._id, startDate, endDate), ...history]
+  return [...await cafe.localRows(employee._id, startDate, endDate, start), ...history]
     .sort((a,b) => odooPunchDateTime(b.checkIn) - odooPunchDateTime(a.checkIn));
 }
 
@@ -105,7 +105,7 @@ const syncMissingLog = async (approval, employee) => {
 async function finalizeApproval(approval, targetEmployee) {
   const missing = approval.requestType === 'MISSING_LOG';
   const local = approval.status === 'Valid' && approval.requestType !== 'OVERTIME' &&
-    (missing ? approval.date >= cafe.cutover() : cafe.nativeId(approval.odooAttendanceId));
+    (missing ? approval.date >= await cafe.cutover() : cafe.nativeId(approval.odooAttendanceId));
   if (!local) {
     await syncMissingLog(approval, targetEmployee);
     return saveAttendanceApproval(approval);
@@ -300,7 +300,7 @@ router.get('/attendance', async (req, res, next) => {
 
     let odooEmployeeId = employee.odooEmployeeId;
     let linkedByName = false;
-    if (!odooEmployeeId && endDate < cafe.cutover()) {
+    if (!odooEmployeeId && endDate < await cafe.cutover()) {
       const odooEmployee = await findOdooEmployeeByName(employee.employeeName);
       if (!odooEmployee) throw new AppError(`No Odoo employee matched "${employee.employeeName}".`, 404);
       odooEmployeeId = odooEmployee.id;

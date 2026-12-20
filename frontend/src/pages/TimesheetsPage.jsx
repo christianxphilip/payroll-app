@@ -481,7 +481,7 @@ const TimesheetsPage = () => {
       await Promise.all([fetchTimesheets(), fetchTimesheetEntry()]);
       showMessage('success', response.message);
     } catch (error) {
-      showMessage('error', error.response?.data?.error || 'Failed to fetch Odoo attendance');
+      showMessage('error', error.response?.data?.error || 'Failed to fetch attendance');
     } finally {
       setFetchingOdoo(false);
     }
@@ -647,7 +647,7 @@ const TimesheetsPage = () => {
                   disabled={fetchingOdoo}
                   className="min-h-[44px] rounded-lg border border-blue-300 px-4 py-2.5 font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50"
                 >
-                  {fetchingOdoo ? 'Fetching from Odoo…' : 'Fetch from Odoo'}
+                  {fetchingOdoo ? 'Fetching attendance…' : 'Fetch attendance'}
                 </button>
               )}
               <button
@@ -925,7 +925,7 @@ const TimesheetsPage = () => {
                       </div>
                       {timesheet.odooInvalid && (
                         <div className="mt-0.5 text-[11px] font-semibold text-red-600">
-                          Invalid in Odoo
+                          Invalid attendance
                         </div>
                       )}
                     </td>
