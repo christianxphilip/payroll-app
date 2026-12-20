@@ -1,4 +1,4 @@
-import clockRoutes from './routes/clockRoutes.js';
+import clockRoutes, { clockPreview } from './routes/clockRoutes.js';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -59,7 +59,12 @@ app.get('/', (req, res) => {
   res.json({ message: 'Payroll Timesheet System API', version: '1.0.0' });
 });
 
-if (process.env.ENABLE_LOCAL_CLOCK === 'true' || (process.env.NODE_ENV !== 'production' && !process.env.RENDER)) app.use('/api', clockRoutes);
+if (process.env.ENABLE_LOCAL_CLOCK === 'true' || (process.env.NODE_ENV !== 'production' && !process.env.RENDER)) {
+  app.use('/api', clockRoutes);
+} else {
+  // During rollout show schedules, but never allow a direct Render punch.
+  app.get('/api/employee-portal/clock', ...clockPreview);
+}
 app.use('/api/auth', authRoutes);
 app.use('/api/employees', employeeRoutes);
 app.use('/api/holidays', holidayRoutes);

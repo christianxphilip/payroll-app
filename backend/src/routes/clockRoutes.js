@@ -33,10 +33,17 @@ async function handleClock(req, res, next) {
     const employee = await Employee.findById(req.user.employeeId);
     if (!employee || employee.status === 'RESIGNED') throw new AppError('Inactive employee', 403);
     const action = req.method === 'POST' ? req.body?.action || 'invalid' : null;
-    res.set('Cache-Control', 'no-store').json(await cafe.clock(employee, clientIp(req), action, req.body?.id));
+    const result = await cafe.clock(employee, clientIp(req), action, req.body?.id);
+    if (res.locals.previewClock) Object.assign(result, { enabled: false, onSite: false });
+    res.set('Cache-Control', 'no-store').json(result);
   } catch (error) { next(error); }
 }
 router.get('/employee-portal/clock', authenticate, handleClock);
 router.post('/employee-portal/clock', authenticate, handleClock);
+
+export const clockPreview = [authenticate, (req, res, next) => {
+  res.locals.previewClock = true;
+  return handleClock(req, res, next);
+}];
 
 export default router;
