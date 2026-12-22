@@ -1,15 +1,10 @@
-import { isIP } from 'node:net';
+import { allowed } from './clockNetwork.js';
 import { randomInt } from 'node:crypto';
 import { AppError } from '../middleware/errorHandler.js';
 
 import { day, changesFor, sourceFor, workDay } from './payrollSource.js';
 
 const dayMs = 86400000;
-export function allowed(ip, list = []) {
-  const normalize = value => value.trim().replace(/^::ffff:/i, '').toLowerCase();
-  return !!isIP(normalize(ip || '')) && list.map(normalize).includes(normalize(ip));
-}
-
 function at(date, time) {
   const m = time?.trim().match(/^(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?$/i);
   if (!m || +m[1] > 23 || (m[3] && (+m[1] < 1 || +m[1] > 12))) return NaN;
@@ -39,12 +34,13 @@ export async function runClock(db, employee, ip, action, id, startDate) {
   const Punch = db.collection('payroll_app_punches');
   const Schedule = db.collection('payroll_app_schedules');
   const network = await db.collection('payroll_app_clock_network').findOne({ _id: 'cafe' });
+  // Always recheck the live allowlist, even after an on-site status response.
+  const onSite = allowed(ip, network?.ips);
+  if (action && !onSite) throw new AppError('Connect to approved café Wi-Fi to check in or out.', 403);
   const payrollSource = sourceFor(changesFor(network, startDate), workDay(now));
   const payrollEligible = payrollSource === 'CAFE';
-  const onSite = allowed(ip, network?.ips);
   const owner = { employee: employee._id };
   if (action) {
-    if (!onSite) throw new AppError('Attendance requires the café network.', 403);
     await Punch.createIndex({ employee: 1 }, { unique: true, partialFilterExpression: { checkOut: null } });
     if (action === 'in') {
       try { await Punch.insertOne({ ...owner, payrollEligible, _id: 1_000_000_000_000 + randomInt(2 ** 47), checkIn: now, checkOut: null, createdAt: now, updatedAt: now }); }

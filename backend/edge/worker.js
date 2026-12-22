@@ -3,6 +3,7 @@ import { MongoClient, ObjectId } from 'mongodb';
 import { compare } from 'bcryptjs';
 import { SignJWT, jwtVerify } from 'jose';
 import { networkSettings } from '../src/services/payrollSource.js';
+import { cloudflareClientIp } from '../src/services/clockNetwork.js';
 import { runClock } from '../src/services/clockCore.js';
 import { AppError } from '../src/middleware/errorHandler.js';
 
@@ -30,13 +31,22 @@ export default {
     try {
       if (!routes.get(path).includes(request.method)) res = error('Method not allowed', 405);
       else {
-        const req = new Request(request);
-        req.headers.set('X-Clock-IP', request.headers.get('CF-Connecting-IP') || '');
-        res = await env.CLOCK.getByName('cafe-v3').fetch(req);
+        const ip = cloudflareClientIp(request);
+        if (!ip && path === '/api/employee-portal/clock' && request.method === 'POST') {
+          res = error('Could not verify the café network.', 403);
+        } else {
+          // Never forward a caller's IP headers or trust a value from the body.
+          const req = new Request(request, { headers: {
+            'Authorization': request.headers.get('Authorization') || '',
+            'Content-Type': 'application/json',
+            'X-Clock-IP': ip
+          } });
+          res = await env.CLOCK.getByName('cafe-v4').fetch(req);
+        }
       }
     } catch { res = error('Clock unavailable', 503); }
     headers.set('Content-Type','application/json');
-    headers.set('X-Clock-Version', '3');
+    headers.set('X-Clock-Version', '4');
     return new Response(res.body, { status: res.status, headers });
   }
 };

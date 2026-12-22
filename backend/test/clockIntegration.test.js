@@ -41,12 +41,22 @@ test('isolated login, Wi-Fi policy, clock transitions and payroll read', { skip:
   const punch = (action, id) => call('/employee-portal/clock', user, { action, id });
   assert.equal((await set(user, '127.0.0.1')).status, 403);
   assert.equal((await set(admin, '192.0.2.1')).status, 200);
-  assert.equal((await punch('in')).status, 403);
+  const offsite = await (await call('/employee-portal/clock', user, undefined, 'GET')).json();
+  assert.equal(offsite.onSite, false);
+  assert.equal(offsite.shifts.length, 1);
+  const punches = mongoose.connection.db.collection('payroll_app_punches');
+  assert.equal((await call('/employee-portal/clock', user, { action: 'in', ip: '192.0.2.1', onSite: true })).status, 403);
+  assert.equal(await punches.countDocuments(), 0);
   await set(admin, '127.0.0.1');
   delete process.env.ATTENDANCE_START_DATE;
   const beta = await (await punch('in')).json();
   assert.equal(beta.payrollSource, 'ODOO');
   assert.equal(beta.open.payrollEligible, false);
+  // A previously valid check-in does not authorize checkout after removal.
+  await call('/clock-network', admin, { ips: [] }, 'PUT');
+  assert.equal((await punch('out', beta.open._id)).status, 403);
+  assert.equal((await punches.findOne({ _id: beta.open._id })).checkOut, null);
+  await set(admin, '127.0.0.1');
   assert.equal((await punch('out', beta.open._id)).status, 200);
   assert.deepEqual(await localRows(insertedId, previous(today), today), []);
   const settings = await (await call('/clock-network', admin, undefined, 'GET')).json();

@@ -2,7 +2,8 @@ import mongoose from 'mongoose';
 import { runClock } from './clockCore.js';
 import { boundary, changesFor, ranges, sourceFor, workDay } from './payrollSource.js';
 export { day, previous } from './payrollSource.js';
-export { allowed, shift } from './clockCore.js';
+export { allowed } from './clockNetwork.js';
+export { shift } from './clockCore.js';
 import { randomInt } from 'node:crypto';
 import { AppError } from '../middleware/errorHandler.js';
 

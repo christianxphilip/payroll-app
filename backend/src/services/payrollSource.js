@@ -1,4 +1,4 @@
-import { isIP } from "node:net";
+import { canonicalIp } from './clockNetwork.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 const dayMs = 86400000;
@@ -52,10 +52,10 @@ export async function networkSettings(db, ip, body, legacyStart) {
       if (!updated.modifiedCount) throw new AppError('Settings changed. Refresh this page.',409);
     } else {
       const { ips } = body;
-      if (body.activate || !Array.isArray(ips) || ips.length > 32 || ips.some(v => typeof v !== 'string' || !isIP(v))) {
+      if (body.activate || !Array.isArray(ips) || ips.length > 32 || ips.some(v => !canonicalIp(v))) {
         throw new AppError('Refresh settings and enter valid IP addresses.',400);
       }
-      await networks.updateOne({ _id: 'cafe' }, { $set: { ips: [...new Set(ips)] }, $inc: { revision: 1 } }, { upsert: true });
+      await networks.updateOne({ _id: 'cafe' }, { $set: { ips: [...new Set(ips.map(canonicalIp))] }, $inc: { revision: 1 } }, { upsert: true });
     }
   }
   const network = await networks.findOne({ _id: 'cafe' });

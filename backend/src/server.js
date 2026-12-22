@@ -59,10 +59,11 @@ app.get('/', (req, res) => {
   res.json({ message: 'Payroll Timesheet System API', version: '1.0.0' });
 });
 
-if (process.env.ENABLE_LOCAL_CLOCK === 'true' || (process.env.NODE_ENV !== 'production' && !process.env.RENDER)) {
+if (process.env.NODE_ENV !== 'production' && !process.env.RENDER) {
   app.use('/api', clockRoutes);
 } else {
-  // During rollout show schedules, but never allow a direct Render punch.
+  // Production attendance writes go through the Cloudflare Worker only.
+  app.post('/api/employee-portal/clock', (_req, res) => res.status(403).json({ error: 'Clock writes disabled on this server.' }));
   app.get('/api/employee-portal/clock', ...clockPreview);
 }
 app.use('/api/auth', authRoutes);

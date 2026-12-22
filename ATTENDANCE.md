@@ -13,7 +13,7 @@ The IP check identifies internet egress. Shared public IPs and VPNs can allow re
 
 ## Operations
 
-The Worker and Render use the same MongoDB replica set, JWT_SECRET and AUTH_PASSWORD. Store the database URI as MONGODB_URI. Keep secrets out of Git and Vite. Rotate them together on both providers. Rotating JWT_SECRET ends existing sessions. The dated source history lives in payroll_app_clock_network under the cafe document. Leave ATTENDANCE_START_DATE and ENABLE_LOCAL_CLOCK unset in production. Local tests may set ATTENDANCE_START_DATE.
+The Worker and Render use the same MongoDB replica set, JWT_SECRET and AUTH_PASSWORD. Store the database URI as MONGODB_URI. Keep secrets out of Git and Vite. Rotate them together on both providers. Rotating JWT_SECRET ends existing sessions. The dated source history lives in payroll_app_clock_network under the cafe document. Production accepts clock writes only on the Worker. Every check-in and checkout must match an exact address in the current allowlist. An empty list blocks both actions. Authenticated employees can still read schedules and history off-site. Leave ATTENDANCE_START_DATE unset in production. Local tests may set ATTENDANCE_START_DATE.
 
 From backend run npm ci and npm ci --prefix edge. Select the Espro Cloudflare account via CLOUDFLARE_ACCOUNT_ID. Run edge/node_modules/.bin/wrangler deploy --dry-run before edge/node_modules/.bin/wrangler deploy. Existing secret bindings persist. Deploy Worker code separately from Git pushes. Render and Vercel track main. Keep allowed browser origins in edge/worker.js aligned with the frontend domains. Use VITE_CLOCK_API_URL for an alternate Worker endpoint including /api.
 

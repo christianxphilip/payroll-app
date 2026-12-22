@@ -6,7 +6,8 @@ import { AppError } from '../middleware/errorHandler.js';
 import * as cafe from '../services/cafeAttendance.js';
 
 const router = express.Router();
-const clientIp = req => req.ip.replace(/^::ffff:/i, '');
+// The local development API accepts direct connections only.
+const clientIp = req => req.socket.remoteAddress;
 
 router.route('/clock-network').all(authenticate, authorize(['admin']))
   .all(async (req, res, next) => {
