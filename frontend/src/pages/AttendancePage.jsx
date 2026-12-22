@@ -1,3 +1,4 @@
+import { workedToday } from '../lib/workedToday';
 import { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { time } from '../components/EmployeeLayout';
@@ -84,6 +85,8 @@ function ClockPanel({ data, busy, now, error, refresh }) {
 }
 
 function AttendanceHistory({ history, now }) {
+  const total = history && workedToday(history, now);
+  const minutes = Math.floor(total / 60000);
   return <section className="border-t pt-4" aria-labelledby="history-heading">
     <h2 id="history-heading" className="mb-3 text-sm font-semibold">Today’s attendance history</h2>
     {!history ? <p className="text-sm text-slate-500">History temporarily unavailable.</p>
@@ -112,6 +115,16 @@ function AttendanceHistory({ history, now }) {
           ))}
         </tbody>
       </table>}
+    {history && <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-slate-900 px-3 py-3 text-white">
+      <div>
+        <p className="text-sm font-semibold">Total worked today</p>
+        {history.some(entry => !entry.checkOut) &&
+          <p className="text-xs text-slate-300">Includes current shift</p>}
+      </div>
+      <strong className="whitespace-nowrap text-lg tabular-nums">
+        {total > 0 && !minutes ? '<1 min' : `${Math.floor(minutes / 60)}h ${minutes % 60}m`}
+      </strong>
+    </div>}
   </section>;
 }
 
