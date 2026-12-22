@@ -64,10 +64,15 @@ test('isolated login, Wi-Fi policy, clock transitions and payroll read', { skip:
     { $set: { changes: [{ date: '2020-01-01', source: 'CAFE' }] } });
   const results = await Promise.all([punch('in'), punch('in')]);
   assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
-  const { open, shifts } = await results.find(r => r.ok).json();
+  const { open, shifts, history } = await results.find(r => r.ok).json();
   assert.equal(shifts.length, 1);
+  assert.deepEqual(history.map(p => p.id), [open._id, beta.open._id]);
+  assert.equal(history[0].checkOut, null);
+  assert.ok(history[1].checkOut);
   assert.equal((await punch('out', open._id + 1)).status, 409);
-  assert.equal((await punch('out', open._id)).status, 200);
+  const closed = await (await punch('out', open._id)).json();
+  assert.equal(closed.history.length, 2);
+  assert.equal(closed.history[0].checkOut, closed.last.checkOut);
   assert.equal((await punch('out', open._id)).status, 409);
   const rows = await localRows(insertedId, previous(today), today);
   assert.equal(rows.length, 1);

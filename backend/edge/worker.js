@@ -32,11 +32,11 @@ export default {
       else {
         const req = new Request(request);
         req.headers.set('X-Clock-IP', request.headers.get('CF-Connecting-IP') || '');
-        res = await env.CLOCK.getByName('cafe-v2').fetch(req);
+        res = await env.CLOCK.getByName('cafe-v3').fetch(req);
       }
     } catch { res = error('Clock unavailable', 503); }
     headers.set('Content-Type','application/json');
-    headers.set('X-Clock-Version', '2');
+    headers.set('X-Clock-Version', '3');
     return new Response(res.body, { status: res.status, headers });
   }
 };

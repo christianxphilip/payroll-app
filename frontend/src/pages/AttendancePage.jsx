@@ -8,9 +8,9 @@ import { Badge } from '../components/ui/badge';
 const zone = { timeZone: 'Asia/Manila' };
 const dateLabel = value => new Date(value).toLocaleDateString('en-US', { ...zone, month: 'short', day: 'numeric', year: 'numeric' });
 
-function duration(start, end) {
+function duration(start, end, compact = false) {
   const minutes = Math.max(0, Math.floor((new Date(end) - new Date(start)) / 60000));
-  if (!minutes) return 'Less than a minute';
+  if (!minutes) return compact ? '<1 min' : 'Less than a minute';
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
@@ -83,6 +83,38 @@ function ClockPanel({ data, busy, now, error, refresh }) {
   </>;
 }
 
+function AttendanceHistory({ history, now }) {
+  return <section className="border-t pt-4" aria-labelledby="history-heading">
+    <h2 id="history-heading" className="mb-3 text-sm font-semibold">Today’s attendance history</h2>
+    {!history ? <p className="text-sm text-slate-500">History temporarily unavailable.</p>
+      : !history.length ? <p className="text-sm text-slate-500">No check-ins yet today.</p>
+      : <table aria-labelledby="history-heading" className="w-full text-left text-sm tabular-nums">
+        <thead className="text-xs text-slate-600">
+          <tr>
+            <th scope="col" className="pb-2 pl-2 font-medium">Time in</th>
+            <th scope="col" className="pb-2 font-medium">Time out</th>
+            <th scope="col" className="pb-2 pr-2 text-right font-medium">Duration</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {history.map(({ id, checkIn, checkOut }) => (
+            <tr key={id} className={checkOut ? 'text-slate-800' : 'bg-emerald-50 text-emerald-900'}>
+              <td className="rounded-l-lg py-3 pl-2 font-medium">
+                <time dateTime={checkIn}>{time(checkIn)}</time>
+                {dateLabel(checkIn) !== dateLabel(now) && <span className="block text-xs">{dateLabel(checkIn)}</span>}
+              </td>
+              <td className="py-3">{checkOut ? <time dateTime={checkOut}>{time(checkOut)}</time>
+                : <span className="text-xs font-semibold">In progress</span>}</td>
+              <td className="rounded-r-lg py-3 pr-2 text-right">
+                {duration(checkIn, checkOut || now, true)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>}
+  </section>;
+}
+
 export default function AttendancePage() {
   const { data, busy, now, error, refresh, permission, setPermission } = useOutletContext();
   return <main className="mx-auto max-w-md px-3 py-4 sm:py-8">
@@ -112,6 +144,7 @@ export default function AttendancePage() {
             {data.enabled && late > 0 ? <Badge variant="destructive">{!s.arrival && now >= s.end ? 'Missed' : late + ' min late'}</Badge> : s.arrival && <Badge>On time</Badge>}
           </div>;
         })}
+        <AttendanceHistory history={data.history} now={now} />
         {data.enabled && permission === 'default' && <Button variant="outline" className="w-full" onClick={async () => setPermission(await Notification.requestPermission())}>Enable shift reminders</Button>}
       </CardContent>
     </Card>}

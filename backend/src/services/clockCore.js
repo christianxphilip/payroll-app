@@ -25,6 +25,14 @@ export function shift(row) {
   return { date, start, end, name: row.shiftName };
 }
 
+// Punches arrive in ascending check-in order. Include overnight shifts that end today.
+export function todayHistory(punches, midnight) {
+  return punches
+    .filter(p => !p.checkOut || +p.checkOut >= midnight)
+    .map(({ _id, checkIn, checkOut }) => ({ id: _id, checkIn, checkOut: checkOut ?? null }))
+    .reverse();
+}
+
 export async function runClock(db, employee, ip, action, id, startDate) {
   const now = new Date();
   const today = day(now);
@@ -53,7 +61,7 @@ export async function runClock(db, employee, ip, action, id, startDate) {
   const [rows, punches] = await Promise.all([
     Schedule.find({ employeeName: employee.employeeName, isOff: { $ne: true },
       date: { $gte: new Date(midnight - dayMs), $lt: new Date(midnight + dayMs) } }).toArray(),
-    Punch.find({ ...owner, $or: [{ checkOut: null }, { checkIn: { $gte: new Date(midnight - dayMs) } }] }).sort({ checkIn: 1 }).toArray()
+    Punch.find({ ...owner, $or: [{ checkOut: null }, { checkOut: { $gte: new Date(midnight - dayMs) } }] }).sort({ checkIn: 1 }).toArray()
   ]);
   const open = punches.find(p => !p.checkOut);
   const shifts = rows.map(shift).filter(s => s.end > s.start && (s.date === today || s.end >= midnight && (s.end >= +now || open && +open.checkIn < s.end))).sort((a,b) => a.start - b.start);
@@ -62,5 +70,5 @@ export async function runClock(db, employee, ip, action, id, startDate) {
       (+p.checkIn >= s.start || +p.checkIn >= (shifts[i-1]?.end || midnight - dayMs) || +p.checkIn >= midnight && s.date === today && !i));
     s.arrival = first?.checkIn;
   }
-  return { now: Date.now(), name: employee.employeeName, enabled: true, payrollSource, onSite, shifts, open, last: punches.filter(p => +p.checkOut >= midnight).at(-1) };
+  return { now: Date.now(), name: employee.employeeName, enabled: true, payrollSource, onSite, shifts, open, history: todayHistory(punches, midnight), last: punches.filter(p => +p.checkOut >= midnight).at(-1) };
 }

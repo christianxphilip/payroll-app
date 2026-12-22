@@ -35,3 +35,15 @@ test('switches split a cutoff in both directions at the 5 AM Manila boundary', (
   assert.equal(workDay(boundary('2026-01-03')), '2026-01-02');
   assert.equal(workDay(boundary('2026-01-03') + 1), '2026-01-03');
 });
+
+import { todayHistory } from '../src/services/clockCore.js';
+test('Manila history excludes yesterday, keeps overnight checkout and shows open punch first', () => {
+  const midnight = Date.parse('2026-12-22T00:00:00+08:00');
+  const entries = [
+    { _id: 1, checkIn: new Date(midnight - 5000), checkOut: new Date(midnight - 1) },
+    { _id: 2, checkIn: new Date(midnight - 1000), checkOut: new Date(midnight) },
+    { _id: 3, checkIn: new Date(midnight + 1000), checkOut: null }
+  ];
+  assert.deepEqual(todayHistory(entries, midnight).map(p => p.id), [3, 2]);
+  assert.deepEqual(todayHistory([], midnight), []);
+});
