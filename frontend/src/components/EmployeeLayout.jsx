@@ -25,13 +25,14 @@ export default function EmployeeLayout() {
   async function refresh(action) {
     if (pending.current) return;
     pending.current = true;
-    if (action) setBusy(true);
+    setBusy(action || 'refresh');
     try {
       const result = action ? await api.post(endpoint, { action, id: data.open?._id }) : await api.get(endpoint);
       offset.current = result.now - Date.now();
       setNow(result.now);
       setData(result);
       setError('');
+      return result;
     } catch (err) {
       setError(err.response?.data?.error || 'Unable to confirm attendance. Refresh to check your status.');
     } finally {
